@@ -66,7 +66,7 @@ class _GuideScreenState extends State<GuideScreen> {
           ),
         const SizedBox(height: 12),
         const Text('指摘・要望（画面から送信されたもの）', style: TextStyle(fontWeight: FontWeight.bold)),
-        if (fb.isEmpty) const Muted('まだ指摘はありません。上の帯の「指摘を送る」から送れます。'),
+        if (fb.isEmpty) const Muted('まだ指摘はありません。'),
         ...fb.map((e) {
           final f = e.value;
           final shot = '${f['shot'] ?? ''}';

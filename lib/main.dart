@@ -91,7 +91,6 @@ class _RootShellState extends State<RootShell> {
                 mode = AppMode.values[i];
                 currentScreenId.value = '';
               }),
-              onFeedback: () => openFeedback(context, screenId(), shotKey),
             ),
           Expanded(child: RepaintBoundary(key: shotKey, child: body)),
         ]),

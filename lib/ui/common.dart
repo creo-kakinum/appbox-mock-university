@@ -116,47 +116,32 @@ class Pick<T> extends StatelessWidget {
       );
 }
 
-/// 常に表示する「モック版」の帯（REQ-UNI-027）と表示の切り替え
+/// 常に表示する「モック版」の帯（REQ-UNI-027）と表示の切り替え。1行で表示する
 class MockBanner extends StatelessWidget {
-  const MockBanner({super.key, required this.mode, required this.onMode, required this.onFeedback});
+  const MockBanner({super.key, required this.mode, required this.onMode});
   final int mode;
   final ValueChanged<int> onMode;
-  final VoidCallback onFeedback;
   static const labels = ['学生アプリ', '管理Web', '操作パネル', '検証ガイド'];
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 600;
     return Material(
       color: alert,
-      child: DefaultTextStyle(
-        style: const TextStyle(color: Colors.white, fontSize: 12),
+      child: SizedBox(
+        height: 32,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            const Text('モック版', style: TextStyle(fontWeight: FontWeight.bold)),
-            Text(narrow ? '実在の個人情報は入力しないでください' : '架空の模擬データのみ。実在の個人情報は入力しないでください'),
-            ValueListenableBuilder<int>(
-              valueListenable: st.clock,
-              builder: (c, v, _) => Text('模擬時刻 ${fmtYmd(st.now())} ${fmtHm(st.now())}・${st.backend.label}'),
-            ),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(children: [
+            const Text('モック版', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+            const Spacer(),
             PopupMenuButton<int>(
               tooltip: '表示を切り替える',
               onSelected: onMode,
               itemBuilder: (c) => [for (var i = 0; i < labels.length; i++) PopupMenuItem(value: i, child: Text(labels[i]))],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text('表示：${labels[mode]}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  const Icon(Icons.arrow_drop_down, color: Colors.white, size: 18),
-                ]),
-              ),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(0, 32)),
-              onPressed: onFeedback,
-              icon: const Icon(Icons.rate_review_outlined, size: 16),
-              label: const Text('指摘を送る'),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text('表示：${labels[mode]}', style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                const Icon(Icons.arrow_drop_down, color: Colors.white, size: 20),
+              ]),
             ),
           ]),
         ),
