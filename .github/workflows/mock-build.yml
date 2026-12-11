@@ -69,7 +69,14 @@ jobs:
           cache: true
       - run: flutter create . --project-name uni_student_app --org jp.example.unimock --platforms=android,web
       - run: python3 tool/patch_android.py .
-      - run: flutter build apk --release --dart-define=APP_ENV=mock
+      - name: APKを作る（部品の取得が混雑で失敗したときは待って再試行）
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release --dart-define=APP_ENV=mock && exit 0
+            echo "失敗したので $((i*60)) 秒待って再試行します（$i/3）"
+            sleep $((i*60))
+          done
+          exit 1
       - run: cp build/app/outputs/flutter-apk/app-release.apk uni-student-app-mock.apk
       - uses: actions/upload-artifact@v4
         with:
