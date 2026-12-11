@@ -22,6 +22,8 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
   String gateStu = testStudents.first.id;
   final termsCtl = TextEditingController(text: '窓口予約の情報を相談対応に利用する旨を追加しました。');
   int scen = 0;
+  final cpT = TextEditingController(text: 'カレーライス 100円引き'), cpS = TextEditingController(text: '第2学食'), cpD = TextEditingController(text: '7');
+  String cpY = '';
 
   Widget _box(String title, List<Widget> c) => SizedBox(width: 340, child: Section(title, c));
 
@@ -117,6 +119,60 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
           _box('送信メール（模擬）', [
             if (mails.isEmpty) const Muted('まだありません。'),
             ...mails.take(4).map((m) => Muted('${fmtDt(asInt(m['at']))} → ${m['to']}\n${m['subject']}')),
+          ]),
+          _box('教室の出席コード（今日）', [
+            Builder(builder: (_) {
+              final d = jst(st.now()).weekday - 1;
+              final dk = dateKey(st.now());
+              final cs = courses.where((c) => c.day == d).toList();
+              if (cs.isEmpty) return const Muted('今日は授業がありません。模擬時刻を平日に進めてください。');
+              return Column(children: [
+                for (final c in cs) Row(children: [Expanded(child: Text('${c.period}限 ${c.name}')), SelectableText(st.attCode(c.id, dk), style: const TextStyle(fontSize: 20, letterSpacing: 3))]),
+              ]);
+            }),
+            const Muted('教室のスクリーンに表示されるコード。学生アプリの「出席する」で入力します。'),
+          ]),
+          _box('証明書の受け取り・発送', [
+            Builder(builder: (_) {
+              final ps = st.col('cert').entries.where((e) => e.value['status'] == '発行待ち' || e.value['status'] == '発送準備中').toList();
+              if (ps.isEmpty) return const Muted('処理待ちの申請はありません。');
+              return Column(children: [
+                for (final e in ps)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${e.value['kind']}×${e.value['n']}'),
+                    subtitle: Text('${st.stu('${e.value['sid']}')?.name ?? ''}・${'${e.value['method']}'.contains('郵送') ? '郵送' : '引換 ${e.value['code']}'}'),
+                    trailing: OutlinedButton(onPressed: () => st.finishCert(e.key), child: Text('${e.value['method']}'.contains('郵送') ? '発送する' : '受け取る')),
+                  ),
+              ]);
+            }),
+          ]),
+          _box('クーポン配信（APPBOX）', [
+            TextField(controller: cpT, decoration: const InputDecoration(labelText: '内容')),
+            const SizedBox(height: 8),
+            TextField(controller: cpS, decoration: const InputDecoration(labelText: '店舗')),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: TextField(controller: cpD, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '有効日数'))),
+              const SizedBox(width: 8),
+              Expanded(child: Pick<String>(label: '対象学年', value: cpY, items: const {'': '全学年', '1': '1年', '2': '2年', '3': '3年', '4': '4年'}, onChanged: (v) => setState(() => cpY = v))),
+            ]),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: () {
+                if (cpT.text.trim().isEmpty || cpS.text.trim().isEmpty) {
+                  toast(context, '内容と店舗を入力してください');
+                  return;
+                }
+                final n = st.sendCoupon(cpT.text.trim(), cpS.text.trim(), int.tryParse(cpD.text) ?? 7, cpY);
+                toast(context, '$n人にクーポンを配信しました');
+              },
+              child: const Text('配信する'),
+            ),
+          ]),
+          _box('他の学生のアンケート回答', [
+            OutlinedButton(onPressed: () => toast(context, '${st.simulateSurveyAnswers()}人が回答しました'), child: const Text('配信中のアンケートに約半数が回答する')),
+            const Muted('テスト用の6名を除く模擬学生が回答します。'),
           ]),
           _box('検証データの初期化（クレオ管理者）', [
             Pick<int>(label: 'シナリオ', value: scen, items: {for (var i = 0; i < scenarios.length; i++) i: scenarios[i].name}, onChanged: (v) => setState(() => scen = v)),

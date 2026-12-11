@@ -66,7 +66,7 @@ class AppStore extends ChangeNotifier {
   AppStore(this.backend);
   final Backend backend;
   final AiEngine ai = AiEngine();
-  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv'];
+  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc'];
   final Map<String, Map<String, Doc>> d = {for (final c in cols) c: <String, Doc>{}};
   final List<Student> roster0 = buildRoster0();
   final int loadAt = DateTime.now().millisecondsSinceEpoch;
@@ -222,6 +222,26 @@ class AppStore extends ChangeNotifier {
   void tick() {
     if (!ready) return;
     final t = now();
+    // 図書館の返却期限のお知らせ
+    for (final sid in loan0.keys) {
+      if (!alive(sid)) continue;
+      for (final l in loans(sid)) {
+        final id = 'LIB_${sid}_${l.book.id}_${l.due}';
+        if (t >= l.due - dayMs && !d['notices']!.containsKey(id)) {
+          final late = l.due < t;
+          put('notices', id, {
+            'id': id,
+            'type': 'notice',
+            'title': late ? '【図書館】返却期限を過ぎています' : '【図書館】返却期限が近づいています',
+            'body': '「${l.book.title}」の返却期限は${fmtMd(l.due)}です。${late ? '速やかに返却してください。' : '延長はアプリの「図書館」からできます。'}',
+            'important': false,
+            'recipients': [sid],
+            'createdAt': t > baseTime - dayMs ? t : baseTime - dayMs,
+            'by': '図書館',
+          });
+        }
+      }
+    }
     for (final a in notices.where((n) => n['type'] == 'assign')) {
       final due = asInt(a['due']);
       final rid = 'R_${a['id']}';
@@ -248,7 +268,7 @@ class AppStore extends ChangeNotifier {
   }
 
   // ---------- 学生 ----------
-  List<Doc> myNotices(String sid) => notices.where((n) => recips(n).contains(sid) || asList(n['renotify']).any((r) => asList(asDoc(r)['sids']).contains(sid))).toList();
+  List<Doc> myNotices(String sid) => notices.where((n) => asInt(n['createdAt']) <= now()).where((n) => recips(n).contains(sid) || asList(n['renotify']).any((r) => asList(asDoc(r)['sids']).contains(sid))).toList();
   List<Doc> myAssign(String sid) {
     final l = notices.where((n) => n['type'] == 'assign' && targets(asDoc(n['target'])).any((s) => s.id == sid)).toList();
     l.sort((a, b) => asInt(a['due']).compareTo(asInt(b['due'])));
@@ -277,7 +297,7 @@ class AppStore extends ChangeNotifier {
     final dk = dateKey(weekStart() + day * dayMs);
     var x = false, room = c.room, mod = false;
     for (final n in notices) {
-      if (n['courseId'] != c.id || n['date'] != dk) continue;
+      if (n['courseId'] != c.id || n['date'] != dk || asInt(n['createdAt']) > now()) continue;
       if (n['type'] == 'cancel') x = true;
       if (n['type'] == 'room' && n['room'] != null) {
         room = '${n['room']}';
@@ -499,7 +519,8 @@ class AppStore extends ChangeNotifier {
 
   String sendNotice(Staff m, Doc draft) {
     final id = uid('N');
-    put('notices', id, {...draft, 'id': id, 'createdAt': now(), 'pushedAt': now() + 1500, 'by': m.dept, 'byEmail': m.email});
+    final at = asInt(draft['at']) > now() ? asInt(draft['at']) : now();
+    put('notices', id, {...draft, 'id': id, 'createdAt': at, 'pushedAt': at + 1500, 'scheduled': at > now(), 'by': m.dept, 'byEmail': m.email});
     audit(m.name, '配信', '${draft['title']}', '', '${typeLabel[draft['type']]}・${asList(draft['recipients']).length}人');
     return id;
   }
@@ -633,6 +654,192 @@ class AppStore extends ChangeNotifier {
     }
     await backend.clearExcept(keep);
     put('meta', 'sim', {'base': baseTime, 'adv': sc.adv, 'resetAt': DateTime.now().millisecondsSinceEpoch, 'scenario': sc.name, 'terms': sc.terms, 'termsNote': sc.terms > 1 ? '窓口予約の情報を相談対応に利用する旨を追加しました。' : ''});
+  }
+
+  // ---------- 出席 ----------
+  String attCode(String cid, String dk) => '${1000 + fnv('$cid:$dk:att') % 9000}';
+  bool attended(String cid, String dk, String sid) => d['att']!.containsKey('${cid}__${dk}__$sid');
+  bool recordAttendance(String cid, String code, String sid) {
+    final dk = dateKey(now());
+    if (code.trim() != attCode(cid, dk)) return false;
+    put('att', '${cid}__${dk}__$sid', {'at': now()});
+    return true;
+  }
+
+  ({int a, int n}) attStat(Student s, Course c) {
+    final base = s.id == 'S26E2002' ? 4 : (fnv(s.id) % 17 == 0 ? 5 : 9);
+    final isTest = testStudents.any((t) => t.id == s.id);
+    var a = 0, n = 0;
+    for (var k = 0; k < 4; k++) {
+      n++;
+      if (fnv('${s.id}${c.id}$k') % 10 < base) a++;
+    }
+    final ws = weekStart();
+    for (var dd = 0; dd < 5; dd++) {
+      final day = ws + dd * dayMs;
+      if (c.day != dd || day + 9 * hourMs > now()) continue;
+      n++;
+      final dk = dateKey(day);
+      if (isTest ? attended(c.id, dk, s.id) : fnv('${s.id}${c.id}w$dk') % 10 < base) a++;
+    }
+    return (a: a, n: n);
+  }
+
+  double attRate(Student s) {
+    var a = 0, n = 0;
+    for (final c in courses) {
+      if (!isEnrolled(s, c)) continue;
+      final r = attStat(s, c);
+      a += r.a;
+      n += r.n;
+    }
+    return n == 0 ? 1 : a / n;
+  }
+
+  // ---------- 図書館 ----------
+  List<({Book book, int due, bool renewed})> loans(String sid) {
+    final out = <({Book book, int due, bool renewed})>[];
+    for (final l in loan0[sid] ?? const <List<Object>>[]) {
+      final b = catalog.firstWhere((x) => x.id == l[0]);
+      final o = asDoc(d['lib']!['${sid}__${b.id}']);
+      if (o['returned'] == true) continue;
+      out.add((book: b, due: o['due'] != null ? asInt(o['due']) : baseTime + (l[1] as int) * dayMs, renewed: o['renewed'] == true));
+    }
+    return out;
+  }
+
+  bool onLoan(String bid) => loan0.entries.any((e) => e.value.any((l) => l[0] == bid) && asDoc(d['lib']!['${e.key}__$bid'])['returned'] != true);
+  bool reserved(String sid, String bid) => d['lib']!.containsKey('R__${sid}__$bid');
+  void renew(String sid, String bid) {
+    final l = loans(sid).firstWhere((x) => x.book.id == bid);
+    put('lib', '${sid}__$bid', {...asDoc(d['lib']!['${sid}__$bid']), 'due': l.due + 14 * dayMs, 'renewed': true});
+  }
+
+  void reserve(String sid, String bid) => put('lib', 'R__${sid}__$bid', {'at': now()});
+
+  // ---------- 証明書 ----------
+  List<MapEntry<String, Doc>> myCerts(String sid) => d['cert']!.entries.where((e) => e.value['sid'] == sid).toList()..sort((a, b) => asInt(b.value['at']).compareTo(asInt(a.value['at'])));
+  String requestCert(String sid, String kind, int n, String method, String pay) {
+    final fee = asInt(certKinds.firstWhere((k) => k[0] == kind)[1]) * n;
+    final id = uid('C');
+    final code = '${100000 + fnv(id) % 900000}';
+    final mail = method.contains('郵送');
+    put('cert', id, {'sid': sid, 'kind': kind, 'n': n, 'fee': fee, 'method': method, 'pay': pay, 'code': code, 'at': now(), 'status': mail ? '発送準備中' : '発行待ち'});
+    put('notices', 'CE_$id', {
+      'id': 'CE_$id',
+      'type': 'notice',
+      'title': '証明書の申請を受け付けました（$kind）',
+      'body': mail ? '$kind×$n通を3〜5日で郵送します。' : '$methodで、引換番号 $code を入力して受け取ってください。',
+      'important': false,
+      'recipients': [sid],
+      'createdAt': now(),
+      'by': '教務課',
+    });
+    audit(sid, '証明書の申請', kind, '', '$n通・$fee円・$pay');
+    return id;
+  }
+
+  void finishCert(String id) {
+    final c = d['cert']![id]!;
+    put('cert', id, {...c, 'status': '${c['method']}'.contains('郵送') ? '発送済み' : '受取済み', 'doneAt': now()});
+  }
+
+  // ---------- クーポン ----------
+  List<Doc> coupons(Student s) {
+    final all = [...coupons0(), ...d['cpdef']!.values];
+    return all.where((c) {
+      final ys = asList(c['years']);
+      return ys.isEmpty || ys.contains(s.year);
+    }).toList()
+      ..sort((a, b) => asInt(a['until']).compareTo(asInt(b['until'])));
+  }
+
+  Doc? couponUsed(String sid, String cid) => d['cpn']!['${sid}__$cid'];
+  void useCoupon(String sid, String cid) => put('cpn', '${sid}__$cid', {'at': now()});
+  int sendCoupon(String title, String shop, int days, String year) {
+    final id = uid('CP');
+    final c = {'id': id, 'title': title, 'shop': shop, 'until': now() + days * dayMs, 'note': '', 'years': year.isEmpty ? <int>[] : [int.parse(year)]};
+    put('cpdef', id, c);
+    final tg = targets({'year': year});
+    put('notices', 'CPN_$id', {'id': 'CPN_$id', 'type': 'coupon', 'cpId': id, 'title': '【クーポン】$shop：$title', 'body': '${fmtMd(asInt(c['until']))}まで使えます。', 'important': false, 'recipients': tg.map((s) => s.id).toList(), 'createdAt': now(), 'by': 'APPBOX クーポン'});
+    return tg.length;
+  }
+
+  // ---------- アンケート ----------
+  int createSurvey(Staff m, String title, String q, List<String> opts, int days, String fac, String year) {
+    final tg = targets({'fac': fac, 'year': year});
+    if (tg.isEmpty) return 0;
+    final id = uid('V'), nid = 'SV_$id';
+    put('svy', id, {'id': id, 'title': title, 'q': q, 'opts': opts, 'until': now() + days * dayMs, 'createdAt': now(), 'nid': nid, 'by': m.name});
+    put('notices', nid, {'id': nid, 'type': 'survey', 'svyId': id, 'title': '【アンケート】$title', 'body': '${fmtMd(now() + days * dayMs)}までにご回答ください。', 'important': false, 'target': {'fac': fac, 'year': year}, 'recipients': tg.map((s) => s.id).toList(), 'createdAt': now(), 'by': m.dept, 'byEmail': m.email});
+    audit(m.name, 'アンケート配信', title, '', '${tg.length}人');
+    return tg.length;
+  }
+
+  Doc? answer(String vid, String sid) => d['ans']!['${vid}__$sid'];
+  void answerSurvey(String vid, String sid, int opt) => put('ans', '${vid}__$sid', {'vid': vid, 'opt': opt, 'at': now()});
+  int simulateSurveyAnswers() {
+    var k = 0;
+    for (final v in d['svy']!.values) {
+      final n = d['notices']![v['nid']];
+      if (n == null) continue;
+      final opts = asList(v['opts']);
+      for (final sid in recips(n)) {
+        if (testStudents.any((t) => t.id == sid) || answer('${v['id']}', sid) != null) continue;
+        if (fnv('$sid${v['id']}') % 100 < 55) {
+          answerSurvey('${v['id']}', sid, fnv('$sid${v['id']}o') % opts.length);
+          k++;
+        }
+      }
+    }
+    return k;
+  }
+
+  // ---------- つまずきの早期把握 ----------
+  ({int score, List<String> reasons}) riskOf(Student s) {
+    final r = <String>[];
+    var sc = 0;
+    final ar = attRate(s);
+    if (ar < .8) {
+      sc += ((1 - ar) * 70).round();
+      r.add('出席率 ${(ar * 100).round()}%');
+    }
+    final ui = notices.where((n) => n['important'] == true && asInt(n['createdAt']) <= now() && now() - asInt(n['createdAt']) > 2 * dayMs && recips(n).contains(s.id) && !isRead(n, s.id)).length;
+    if (ui > 0) {
+      sc += ui * 10;
+      r.add('重要連絡の未読 $ui件（2日以上）');
+    }
+    final ua = notices.where((n) => n['type'] == 'assign' && asInt(n['due']) < now() && targets(asDoc(n['target'])).any((x) => x.id == s.id) && !submitted(n, s.id)).length;
+    if (ua > 0) {
+      sc += ua * 15;
+      r.add('課題の未提出 $ua件');
+    }
+    if (d['consults']!.values.any((c) => c['sid'] == s.id && ['学費', '奨学金'].contains(c['theme']))) {
+      sc += 15;
+      r.add('学費・奨学金の相談あり');
+    }
+    if (loans(s.id).any((l) => l.due < now() - 7 * dayMs)) {
+      sc += 5;
+      r.add('図書の長期延滞');
+    }
+    return (score: sc, reasons: r);
+  }
+
+  void sendInterview(Staff m, Student s) {
+    final nid = uid('N');
+    put('notices', nid, {
+      'id': nid,
+      'type': 'notice',
+      'title': '学生課からのお知らせ（面談のご案内）',
+      'body': '${s.name}さん、最近の学生生活で困っていることはありませんか。学生課で個別にお話を聞く時間を設けています。AI相談の「窓口の来訪予約」から都合のよい時間を選んでください。',
+      'important': true,
+      'recipients': [s.id],
+      'createdAt': now(),
+      'by': m.dept,
+      'byEmail': m.email,
+    });
+    put('riskc', s.id, {'at': now(), 'by': m.name});
+    audit(m.name, '面談の案内', s.id, '', '送信');
   }
 
   void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});

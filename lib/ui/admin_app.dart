@@ -206,6 +206,10 @@ class _AdminAppState extends State<AdminApp> {
         return _audit();
       case 'users':
         return _users();
+      case 'survey':
+        return _survey();
+      case 'risk':
+        return _risk();
       default:
         return _dash();
     }
@@ -247,7 +251,7 @@ class _AdminAppState extends State<AdminApp> {
       ...sent.take(8).map((n) => Card(
             child: ListTile(
               title: Text('${n['title']}'),
-              subtitle: Text('${fmtDt(asInt(n['createdAt']))}・${typeLabel[n['type']]}${n['important'] == true ? '・重要' : ''}・対象${st.recips(n).length}人'),
+              subtitle: Text('${fmtDt(asInt(n['createdAt']))}${asInt(n['createdAt']) > st.now() ? '（予約）' : ''}・${typeLabel[n['type']]}${n['important'] == true ? '・重要' : ''}・対象${st.recips(n).length}人'),
               trailing: Text('${(st.readRate(n) * 100).round()}%', style: const TextStyle(fontSize: 18)),
             ),
           )),
@@ -256,7 +260,7 @@ class _AdminAppState extends State<AdminApp> {
 
   // ---------- 配信（REQ-UNI-015） ----------
   String sType = 'notice', sImp = '0', sFac = '', sYear = '', sCourse = '';
-  final sDate = TextEditingController(), sRoom = TextEditingController(), sTitle = TextEditingController(), sBody = TextEditingController();
+  final sDate = TextEditingController(), sRoom = TextEditingController(), sTitle = TextEditingController(), sBody = TextEditingController(), sAt = TextEditingController();
   String? sErr;
   Widget _send() {
     final teacher = me!.role == '教員';
@@ -273,6 +277,7 @@ class _AdminAppState extends State<AdminApp> {
         f(Pick<String>(label: teacher ? '履修科目（担当授業のみ）' : '履修科目', value: sCourse, items: {if (!teacher) '': '指定しない', for (final c in crs) c.id: '${c.id} ${c.name}（${dayNames[c.day]}${c.period}）'}, onChanged: (v) => setState(() => sCourse = v))),
         f(TextField(controller: sDate, decoration: const InputDecoration(labelText: '対象日（休講・教室変更）YYYY-MM-DD'))),
         f(TextField(controller: sRoom, decoration: const InputDecoration(labelText: '変更後の教室（教室変更）'))),
+        f(TextField(controller: sAt, decoration: const InputDecoration(labelText: '配信日時（予約）YYYY-MM-DD HH:MM・空欄なら今すぐ'))),
       ]),
       Align(alignment: Alignment.centerLeft, child: OutlinedButton(onPressed: _template, child: const Text('種別・科目・日付から定型文を入れる'))),
       const SizedBox(height: 12),
@@ -324,12 +329,23 @@ class _AdminAppState extends State<AdminApp> {
     } else if (sType == 'room' && room.isEmpty) {
       e = '変更後の教室を入力してください';
     }
+    var at = 0;
+    final atText = sAt.text.trim();
+    if (e == null && atText.isNotEmpty) {
+      final m = RegExp(r'^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})$').firstMatch(atText);
+      if (m == null) {
+        e = '配信日時は YYYY-MM-DD HH:MM の形で入力してください';
+      } else {
+        at = parseDateKey(m.group(1)!) + int.parse(m.group(2)!) * hourMs + int.parse(m.group(3)!) * minMs;
+        if (at <= st.now()) at = 0;
+      }
+    }
     final tg = me!.role == '教員' ? {'course': sCourse} : {'fac': sFac, 'year': sYear, 'course': sCourse};
     final r = st.targets(tg);
     if (e == null && r.isEmpty) e = '対象の学生が0人です。条件を見直してください';
     setState(() => sErr = e);
     if (e != null) return;
-    final ok = await confirm(context, '配信内容の確認', '$title（${typeLabel[sType]}${sImp == '1' ? '・重要' : ''}）\n対象：${[if (sFac.isNotEmpty) sFac, if (sYear.isNotEmpty) '$sYear年', if (sCourse.isNotEmpty) courseById(sCourse)!.name].join('・').ifEmpty('全学生')}\n\n${r.length}人に配信します。配信すると取り消せません。対象人数はこの時点で確定します。', ok: '配信する');
+    final ok = await confirm(context, '配信内容の確認', '$title（${typeLabel[sType]}${sImp == '1' ? '・重要' : ''}）\n対象：${[if (sFac.isNotEmpty) sFac, if (sYear.isNotEmpty) '$sYear年', if (sCourse.isNotEmpty) courseById(sCourse)!.name].join('・').ifEmpty('全学生')}\n\n${r.length}人に${at > 0 ? '${fmtDt(at)}に予約配信' : '配信'}します。対象人数はこの時点で確定します。', ok: at > 0 ? '予約する' : '配信する');
     if (!ok) return;
     st.sendNotice(me!, {
       'type': sType,
@@ -341,17 +357,22 @@ class _AdminAppState extends State<AdminApp> {
       'date': sType == 'notice' ? null : date,
       'room': sType == 'room' ? room : null,
       'recipients': r.map((s) => s.id).toList(),
+      'at': at,
     });
     sTitle.clear();
+    sAt.clear();
     sBody.clear();
     sRoom.clear();
     if (!mounted) return;
-    toast(context, '${r.length}人に配信しました');
+    toast(context, at > 0 ? '${fmtDt(at)}に${r.length}人へ予約配信します' : '${r.length}人に配信しました');
     setState(() => scr = can('reads') ? 'reads' : 'dash');
   }
 
   // ---------- 既読管理（REQ-UNI-016） ----------
   String? sel;
+  String vFac = '', vYear = '';
+  final vTitle = TextEditingController(text: '学生生活アンケート'), vQ = TextEditingController(text: '学生アプリで一番よく使う機能はどれですか？'), vOpts = TextEditingController(text: '学生証\n時間割・休講の確認\nAI学生相談\nクーポン'), vDays = TextEditingController(text: '7');
+  String? vErr;
   Widget _reads() {
     final ns = st.notices.where((n) => ['notice', 'cancel', 'room'].contains(n['type']) && (me!.role != '教員' || n['byEmail'] == me!.email)).toList();
     if (ns.isEmpty) return _pageList('既読管理', [const Muted('配信した連絡がありません。')]);
@@ -713,6 +734,124 @@ class _AdminAppState extends State<AdminApp> {
         ['データ保存', 'この端末内（模擬）', '本番サーバー'],
       ].map((r) => ListTile(dense: true, title: Text(r[0]), subtitle: Text('現在：${r[1]}\n本番：${r[2]}'))),
       const Muted('画面とロジックは共通のまま、データの取得先（アダプタ）の差し替えで本番に移行します（REQ-UNI-028）。'),
+    ]);
+  }
+}
+
+// ---------- 追加機能（アンケート・つまずきの早期把握） ----------
+extension _AdminMore on _AdminAppState {
+  Widget _survey() {
+    final vs = st.col('svy').values.toList()..sort((a, b) => asInt(b['createdAt']).compareTo(asInt(a['createdAt'])));
+    return _pageList('アンケート', [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('新しいアンケート', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 12, runSpacing: 12, children: [
+              SizedBox(width: 200, child: Pick<String>(label: '学部', value: vFac, items: {'': '全学部', for (final x in faculties) x: x}, onChanged: (v) => setState(() => vFac = v))),
+              SizedBox(width: 200, child: Pick<String>(label: '学年', value: vYear, items: const {'': '全学年', '1': '1年', '2': '2年', '3': '3年', '4': '4年'}, onChanged: (v) => setState(() => vYear = v))),
+              SizedBox(width: 200, child: TextField(controller: vDays, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '回答期限（日後）'))),
+            ]),
+            const SizedBox(height: 12),
+            TextField(controller: vTitle, decoration: const InputDecoration(labelText: '件名')),
+            const SizedBox(height: 12),
+            TextField(controller: vQ, decoration: const InputDecoration(labelText: '質問')),
+            const SizedBox(height: 12),
+            TextField(controller: vOpts, maxLines: 4, decoration: InputDecoration(labelText: '選択肢（1行に1つ）', errorText: vErr)),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () {
+                final opts = vOpts.text.split('\n').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
+                final days = int.tryParse(vDays.text) ?? 0;
+                String? e;
+                if (vTitle.text.trim().isEmpty || vQ.text.trim().isEmpty) {
+                  e = '件名と質問を入力してください';
+                } else if (opts.length < 2) {
+                  e = '選択肢を2つ以上入力してください';
+                } else if (days <= 0) {
+                  e = '回答期限を入力してください';
+                }
+                if (e != null) {
+                  setState(() => vErr = e);
+                  return;
+                }
+                final n = st.createSurvey(me!, vTitle.text.trim(), vQ.text.trim(), opts, days, vFac, vYear);
+                setState(() => vErr = n == 0 ? '対象の学生が0人です' : null);
+                if (n > 0) toast(context, '$n人にアンケートを配信しました');
+              },
+              child: const Text('配信する'),
+            ),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 8),
+      const Text('結果', style: TextStyle(fontWeight: FontWeight.bold)),
+      if (vs.isEmpty) const Muted('まだアンケートはありません。'),
+      for (final v in vs)
+        Builder(builder: (_) {
+          final n = st.col('notices')['${v['nid']}'];
+          final r = n == null ? <String>[] : st.recips(n);
+          final opts = asList(v['opts']).map((e) => '$e').toList();
+          final ans = st.col('ans').values.where((a) => a['vid'] == v['id']).toList();
+          final cnt = [for (var i = 0; i < opts.length; i++) ans.where((a) => asInt(a['opt']) == i).length];
+          final mx = cnt.fold<int>(1, (m, x) => x > m ? x : m);
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${v['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                Muted('${fmtDt(asInt(v['createdAt']))}配信・期限 ${fmtMd(asInt(v['until']))}'),
+                const SizedBox(height: 6),
+                Text('${v['q']}'),
+                Muted('回答 ${ans.length} / 対象 ${r.length}人（回答率 ${r.isEmpty ? 0 : (ans.length / r.length * 100).round()}%）'),
+                const SizedBox(height: 8),
+                for (var i = 0; i < opts.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(children: [
+                      SizedBox(width: 150, child: Text(opts[i], overflow: TextOverflow.ellipsis)),
+                      Expanded(child: LinearProgressIndicator(value: cnt[i] / mx, minHeight: 10, borderRadius: BorderRadius.circular(99))),
+                      SizedBox(width: 40, child: Text('${cnt[i]}', textAlign: TextAlign.right)),
+                    ]),
+                  ),
+              ]),
+            ),
+          );
+        }),
+    ]);
+  }
+
+  Widget _risk() {
+    final list = st.roster.where((s) => st.alive(s.id)).map((s) => (s: s, r: st.riskOf(s))).where((x) => x.r.score >= 20).toList()..sort((a, b) => b.r.score - a.r.score);
+    final top = list.take(30).toList();
+    return _pageList('つまずきの早期把握', [
+      const Muted('出席・重要連絡の未読・課題の未提出・相談の内容から、支援が必要そうな学生を一覧にします（第2期で計画している退学予兆の検知の表示確認用。判定は模擬の規則です）。'),
+      const SizedBox(height: 8),
+      Wrap(spacing: 10, children: [
+        _kpi('要注意の学生', '${list.where((x) => x.r.score >= 40).length}人', 'スコア40以上'),
+        _kpi('見守り', '${list.where((x) => x.r.score < 40).length}人', 'スコア20〜39'),
+        _kpi('面談を案内済み', '${st.col('riskc').length}人', 'このモックでの操作'),
+      ]),
+      if (top.isEmpty) const Muted('該当する学生はいません。'),
+      for (final x in top)
+        Card(
+          child: ListTile(
+            leading: CircleAvatar(backgroundColor: (x.r.score >= 40 ? alert : caution).withValues(alpha: .15), child: Text('${x.r.score}', style: TextStyle(color: x.r.score >= 40 ? alert : caution, fontWeight: FontWeight.bold))),
+            title: Text('${x.s.name}　${x.s.id}'),
+            subtitle: Text('${x.s.fac} ${x.s.year}年\n${x.r.reasons.join('／')}'),
+            isThreeLine: true,
+            trailing: st.col('riskc')[x.s.id] != null
+                ? Muted('案内済み ${fmtMd(asInt(st.col('riskc')[x.s.id]!['at']))}')
+                : OutlinedButton(
+                    onPressed: () {
+                      st.sendInterview(me!, x.s);
+                      toast(context, '${x.s.name}さんに面談の案内を送りました');
+                    },
+                    child: const Text('面談を案内')),
+          ),
+        ),
     ]);
   }
 }

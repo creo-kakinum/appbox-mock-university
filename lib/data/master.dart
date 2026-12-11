@@ -154,7 +154,9 @@ const List<List<String>> adminScreens = [
   ['dash', 'ダッシュボード'],
   ['send', '連絡の配信'],
   ['reads', '既読管理'],
+  ['survey', 'アンケート'],
   ['inbox', '相談の有人対応'],
+  ['risk', 'つまずきの早期把握'],
   ['kb', 'ナレッジ管理'],
   ['analytics', '質問傾向の分析'],
   ['csv', '学務データ取り込み'],
@@ -163,13 +165,15 @@ const List<List<String>> adminScreens = [
 ];
 
 const Map<String, List<String>> rolePerms = {
-  '教務職員': ['dash', 'send', 'reads', 'inbox', 'csv', 'audit'],
-  '学生課職員': ['dash', 'inbox', 'kb', 'analytics'],
-  '教員': ['dash', 'send', 'reads'],
+  '教務職員': ['dash', 'send', 'reads', 'survey', 'inbox', 'risk', 'csv', 'audit'],
+  '学生課職員': ['dash', 'survey', 'inbox', 'risk', 'kb', 'analytics'],
+  '教員': ['dash', 'send', 'reads', 'survey'],
   'システム管理者': ['dash', 'users', 'audit', 'csv'],
 };
 
 const Map<String, String> typeLabel = {
+  'survey': 'アンケート',
+  'coupon': 'クーポン',
   'notice': 'お知らせ',
   'cancel': '休講',
   'room': '教室変更',
@@ -198,3 +202,39 @@ S26J1003,上田 美咲,法学部,1,C102;C103
 S26I2004,江口 大翔,情報学部,2,C102;C104;C105;C106
 S26E3005,小野 結衣,経済学部,3,C104;C107;C108
 S26I1901,新井 翼,情報学部,1,C102;C106''';
+
+// ---------- 追加機能のマスタ（架空） ----------
+class Book {
+  final String id, title, author;
+  const Book(this.id, this.title, this.author);
+}
+
+const List<Book> catalog = [
+  Book('B1', '統計学がわかる本', '山田 一郎'),
+  Book('B2', 'ミクロ経済学入門', '佐々木 学'),
+  Book('B3', '英語で学ぶ経済', 'J. Brown'),
+  Book('B4', '民法の基礎', '高木 法子'),
+  Book('B5', 'はじめてのプログラミング', '青山 光'),
+  Book('B6', 'データサイエンス実践', '森 健'),
+  Book('B7', 'キャリアをつくる20の問い', '中川 誠'),
+  Book('B8', 'レポートの書き方', '石井 文'),
+];
+
+/// 貸出中の本（学生ID → [本ID, 模擬時刻の起点からの返却期限(日)]）
+const Map<String, List<List<Object>>> loan0 = {
+  'S26E2001': [['B1', 3], ['B2', -1]],
+  'S26E2002': [['B3', 6]],
+  'S26J1003': [['B4', 1]],
+  'S26I2004': [['B5', 9], ['B6', 2]],
+  'S26E3005': [['B7', 4]],
+};
+
+const List<List<Object>> certKinds = [['在学証明書', 200], ['成績証明書', 200], ['卒業見込証明書', 200], ['学割証', 0]];
+const List<String> certMethods = ['証明書自動発行機（学内）', 'コンビニのマルチコピー機', '郵送（3〜5日）'];
+const List<String> payMethods = ['学内電子マネー', 'クレジットカード', 'コンビニ払い'];
+
+List<Map<String, dynamic>> coupons0() => [
+      {'id': 'CP1', 'title': '日替わり定食 50円引き', 'shop': '第1学食', 'until': baseTime + 4 * dayMs, 'note': '1人1回', 'years': <int>[]},
+      {'id': 'CP2', 'title': 'ノート・ルーズリーフ 10%オフ', 'shop': '購買部', 'until': baseTime + 20 * dayMs, 'note': '1人1回', 'years': <int>[]},
+      {'id': 'CP3', 'title': 'ドリンクSサイズ 1杯無料', 'shop': '学内カフェ', 'until': baseTime + 10 * dayMs, 'note': '新入生限定', 'years': [1]},
+    ];

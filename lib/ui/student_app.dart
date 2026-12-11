@@ -35,6 +35,10 @@ class _StudentAppState extends State<StudentApp> {
   bool busy = false;
   String? streamText;
   bool unreadOnly = false;
+  String libQ = '';
+  String certKind = '在学証明書', certMethod = '証明書自動発行機（学内）', certPay = '学内電子マネー';
+  int certN = 1;
+  int? svyPick;
   // 表示を管理Webに切り替えている間に届いた連絡も、学生アプリに戻ったときに通知として出す
   Set<String>? get seen => _seen;
   set seen(Set<String>? v) => _seen = v;
@@ -173,6 +177,14 @@ class _StudentAppState extends State<StudentApp> {
           return _page('利用規約・プライバシー', ListView(padding: const EdgeInsets.all(16), children: [_terms(), Muted('同意済み：第${a['consentVer']}版')]), back: true);
         case 'del':
           return _delete();
+        case 'lib':
+          return _library();
+        case 'cert':
+          return _certs();
+        case 'cpn':
+          return _coupons(s);
+        case 'cpnUse':
+          return _couponUse(s, sub!.id!);
       }
     }
     const ids = ['STU-IDCARD', 'STU-TIMETABLE', 'STU-NOTICES', 'STU-AICHAT', 'STU-MENU'];
@@ -436,11 +448,13 @@ class _StudentAppState extends State<StudentApp> {
     if (d > 4 || cs.isEmpty) return [const Muted('今日の授業はありません。')];
     return cs.map((c) {
       final x = st.slotState(c, d);
+      final done = st.attended(c.id, dateKey(st.now()), sid!);
       return Card(
         child: ListTile(
           leading: Text('${c.period}限\n${periodTimes[c.period - 1]}', textAlign: TextAlign.center),
           title: Row(children: [Flexible(child: Text(c.name)), if (x.cancelled) const Tag('休講', color: alert)]),
           subtitle: Text('${x.moved ? '【教室変更】' : ''}${x.room}　${c.teacher}'),
+          trailing: x.cancelled ? null : (done ? const Tag('出席済み') : FilledButton(onPressed: () => _attend(c), child: const Text('出席する'))),
         ),
       );
     }).toList();
@@ -485,6 +499,8 @@ class _StudentAppState extends State<StudentApp> {
         Table(columnWidths: const {0: FixedColumnWidth(20)}, children: rows),
         const SizedBox(height: 6),
         const Muted('黄色の枠は教室変更、赤は休講です。'),
+        const SizedBox(height: 10),
+        ..._attSummary(s),
         const SizedBox(height: 10),
         const Text('課題（LMS）', style: TextStyle(fontWeight: FontWeight.bold)),
         if (asg.isEmpty) const Muted('課題はありません。'),
@@ -565,6 +581,9 @@ class _StudentAppState extends State<StudentApp> {
                   },
                   child: const Text('内容を確認しました'),
                 ),
+        if (n['type'] == 'survey') _surveyBlock(n),
+        if (n['type'] == 'coupon')
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: alert), onPressed: () => setState(() => sub = _Sub('cpnUse', '${n['cpId']}')), child: const Text('クーポンを開く')),
         if (n['type'] == 'reply')
           OutlinedButton(
               onPressed: () => setState(() {
@@ -817,7 +836,10 @@ class _StudentAppState extends State<StudentApp> {
     return _page(
       'メニュー',
       ListView(children: [
-        ListTile(title: const Text('相談履歴・受付状況'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('hist'))),
+        ListTile(leading: const Icon(Icons.local_library_outlined), title: const Text('図書館'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('lib'))),
+        ListTile(leading: const Icon(Icons.description_outlined), title: const Text('証明書の発行'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('cert'))),
+        ListTile(leading: const Icon(Icons.confirmation_number_outlined), title: const Text('クーポン'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('cpn'))),
+        ListTile(leading: const Icon(Icons.forum_outlined), title: const Text('相談履歴・受付状況'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('hist'))),
         ListTile(title: const Text('利用規約・プライバシーポリシー'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('terms'))),
         SwitchListTile(
           title: const Text('プッシュ通知'),
@@ -861,6 +883,305 @@ class _StudentAppState extends State<StudentApp> {
         ],
       ]),
       back: true,
+    );
+  }
+}
+
+
+// ---------- 追加機能（出席・図書館・証明書・クーポン・アンケート） ----------
+extension _More on _StudentAppState {
+  Future<void> _attend(Course c) async {
+    final ctl = TextEditingController();
+    String? err;
+    await showDialog<void>(
+      context: context,
+      builder: (dc) => StatefulBuilder(
+        builder: (dc, setS) => AlertDialog(
+          title: const Text('出席の登録'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${c.name}（${c.period}限・${c.room}）', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            const Muted('教室のスクリーンに表示されている4桁の出席コードを入力してください。'),
+            const SizedBox(height: 10),
+            TextField(controller: ctl, autofocus: true, keyboardType: TextInputType.number, maxLength: 4, textAlign: TextAlign.center, style: const TextStyle(fontSize: 24, letterSpacing: 8), decoration: InputDecoration(labelText: '出席コード', errorText: err)),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dc), child: const Text('キャンセル')),
+            FilledButton(
+              onPressed: () {
+                if (!st.recordAttendance(c.id, ctl.text, sid!)) {
+                  setS(() => err = '出席コードが違います。教室のスクリーンを確認してください');
+                  return;
+                }
+                Navigator.pop(dc);
+                toast(context, '${c.name}の出席を登録しました');
+              },
+              child: const Text('登録する'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _attSummary(Student s) {
+    final cs = courses.where((c) => isEnrolled(s, c)).toList();
+    var low = false;
+    final rows = <Widget>[const Text('出席状況', style: TextStyle(fontWeight: FontWeight.bold)), const SizedBox(height: 6)];
+    for (final c in cs) {
+      final r = st.attStat(s, c);
+      final p = r.n == 0 ? 1.0 : r.a / r.n;
+      if (p < .7) low = true;
+      rows.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [Expanded(child: Text(c.name, style: const TextStyle(fontSize: 13))), Text('${r.a}/${r.n}回（${(p * 100).round()}%）', style: TextStyle(fontSize: 13, color: p < .7 ? alert : null, fontWeight: p < .7 ? FontWeight.bold : null))]),
+          const SizedBox(height: 3),
+          LinearProgressIndicator(value: p, minHeight: 6, color: p < .7 ? alert : brand, borderRadius: BorderRadius.circular(99)),
+        ]),
+      ));
+    }
+    if (low) rows.add(const Text('出席率が70%を下回っている授業があります。単位の取得に影響する場合があります。', style: TextStyle(color: alert, fontSize: 12)));
+    return rows;
+  }
+
+  Widget _library() {
+    final ls = st.loans(sid!), t = st.now();
+    return _page(
+      '図書館',
+      ListView(padding: const EdgeInsets.all(14), children: [
+        Card(
+          child: ListTile(
+            title: const Text('入館', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('入館ゲートでは学生証のQRをかざします。'),
+            trailing: OutlinedButton(onPressed: () => setState(() {
+                  sub = null;
+                  tab = 0;
+                }), child: const Text('学生証')),
+          ),
+        ),
+        Text('貸出中の本（${ls.length}冊）', style: const TextStyle(fontWeight: FontWeight.bold)),
+        if (ls.isEmpty) const Muted('貸出中の本はありません。'),
+        for (final l in ls)
+          Card(
+            child: ListTile(
+              title: Text(l.book.title),
+              subtitle: Text('${l.book.author}\n返却期限 ${fmtMd(l.due)}${l.due < t ? '（延滞中）' : l.due - t < 2 * dayMs ? '（まもなく期限）' : ''}', style: TextStyle(color: l.due < t ? alert : null)),
+              trailing: l.renewed
+                  ? const Tag('延長済み', color: Colors.grey)
+                  : l.due < t
+                      ? const Tag('延長不可', color: alert)
+                      : OutlinedButton(
+                          onPressed: () {
+                            st.renew(sid!, l.book.id);
+                            toast(context, '返却期限を${fmtMd(l.due + 14 * dayMs)}に延長しました');
+                          },
+                          child: const Text('2週間延長')),
+            ),
+          ),
+        const SizedBox(height: 10),
+        const Text('蔵書検索', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        TextField(decoration: const InputDecoration(hintText: '書名・著者で検索', prefixIcon: Icon(Icons.search)), onChanged: (v) => setState(() => libQ = v)),
+        const SizedBox(height: 6),
+        for (final b in catalog.where((b) => libQ.isEmpty || b.title.contains(libQ) || b.author.contains(libQ)))
+          Card(
+            child: ListTile(
+              title: Text(b.title),
+              subtitle: Text('${b.author}・${st.onLoan(b.id) ? '貸出中' : '貸出可（2階 開架）'}'),
+              trailing: !st.onLoan(b.id)
+                  ? null
+                  : st.reserved(sid!, b.id)
+                      ? const Tag('予約済み')
+                      : OutlinedButton(
+                          onPressed: () {
+                            st.reserve(sid!, b.id);
+                            toast(context, '予約しました。返却されたらお知らせします');
+                          },
+                          child: const Text('予約')),
+            ),
+          ),
+      ]),
+      back: true,
+    );
+  }
+
+  Widget _certs() {
+    final mine = st.myCerts(sid!);
+    return _page(
+      '証明書の発行',
+      ListView(padding: const EdgeInsets.all(14), children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Pick<String>(label: '種類', value: certKind, items: {for (final k in certKinds) '${k[0]}': '${k[0]}（${k[1] == 0 ? '無料' : '${k[1]}円'}）'}, onChanged: (v) => setState(() => certKind = v)),
+              const SizedBox(height: 10),
+              Pick<int>(label: '通数', value: certN, items: {for (var i = 1; i <= 5; i++) i: '$i通'}, onChanged: (v) => setState(() => certN = v)),
+              const SizedBox(height: 10),
+              Pick<String>(label: '受け取り方法', value: certMethod, items: {for (final m in certMethods) m: m}, onChanged: (v) => setState(() => certMethod = v)),
+              const SizedBox(height: 10),
+              Pick<String>(label: '支払い方法', value: certPay, items: {for (final m in payMethods) m: m}, onChanged: (v) => setState(() => certPay = v)),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _certConfirm, child: const Text('申請に進む')),
+            ]),
+          ),
+        ),
+        const Text('申請履歴', style: TextStyle(fontWeight: FontWeight.bold)),
+        if (mine.isEmpty) const Muted('申請はまだありません。'),
+        for (final e in mine)
+          Card(
+            child: ListTile(
+              title: Text('${e.value['kind']} ×${e.value['n']}　${e.value['fee']}円'),
+              subtitle: Text('${fmtDt(asInt(e.value['at']))}・${e.value['method']}${'${e.value['method']}'.contains('郵送') ? '' : '\n引換番号 ${e.value['code']}'}'),
+              trailing: Tag('${e.value['status']}', color: ['受取済み', '発送済み'].contains(e.value['status']) ? Colors.grey : caution),
+            ),
+          ),
+      ]),
+      back: true,
+    );
+  }
+
+  Future<void> _certConfirm() async {
+    final fee = asInt(certKinds.firstWhere((k) => k[0] == certKind)[1]) * certN;
+    final ok = await confirm(context, '申請内容の確認', '$certKind ×$certN通\n$certMethod\n支払い：$certPay\n\n$fee円', ok: fee > 0 ? '支払って申請する' : '申請する');
+    if (!ok || !mounted) return;
+    showDialog<void>(context: context, barrierDismissible: false, builder: (c) => const AlertDialog(content: Row(children: [CircularProgressIndicator(), SizedBox(width: 16), Expanded(child: Text('決済しています…'))])));
+    await Future<void>.delayed(const Duration(milliseconds: 1400));
+    final id = st.requestCert(sid!, certKind, certN, certMethod, certPay);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    final c = st.col('cert')[id]!;
+    final mail = certMethod.contains('郵送');
+    await showDialog<void>(
+      context: context,
+      builder: (dc) => AlertDialog(
+        icon: const Icon(Icons.check_circle, color: brand, size: 48),
+        title: const Text('お支払いが完了しました'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('$fee円（$certPay）'),
+          const SizedBox(height: 10),
+          if (mail) const Text('3〜5日で郵送します。') else ...[const Text('引換番号'), Text('${c['code']}', style: const TextStyle(fontSize: 30, letterSpacing: 4, fontWeight: FontWeight.bold)), Muted('$certMethodで入力してください。')],
+        ]),
+        actions: [FilledButton(onPressed: () => Navigator.pop(dc), child: const Text('閉じる'))],
+      ),
+    );
+  }
+
+  Widget _coupons(Student s) {
+    final t = st.now();
+    final list = st.coupons(s);
+    return _page(
+      'クーポン',
+      ListView(padding: const EdgeInsets.all(14), children: [
+        if (list.isEmpty) const Muted('使えるクーポンはありません。'),
+        for (final c in list)
+          Opacity(
+            opacity: st.couponUsed(sid!, '${c['id']}') != null || asInt(c['until']) < t ? .55 : 1,
+            child: Card(
+              child: ListTile(
+                onTap: () => setState(() => sub = _Sub('cpnUse', '${c['id']}')),
+                leading: CircleAvatar(backgroundColor: alert.withValues(alpha: .15), child: const Icon(Icons.local_offer, color: alert)),
+                title: Text('${c['title']}'),
+                subtitle: Text('${c['shop']}・${fmtMd(asInt(c['until']))}まで${'${c['note']}'.isEmpty ? '' : '・${c['note']}'}'),
+                trailing: st.couponUsed(sid!, '${c['id']}') != null ? const Tag('使用済み', color: Colors.grey) : (asInt(c['until']) < t ? const Tag('期限切れ', color: Colors.grey) : const Tag('使える', color: alert)),
+              ),
+            ),
+          ),
+      ]),
+      back: true,
+    );
+  }
+
+  Widget _couponUse(Student s, String id) {
+    final c = st.coupons(s).where((x) => x['id'] == id).firstOrNull;
+    if (c == null) return _page('クーポン', const SizedBox(), back: true);
+    final used = st.couponUsed(sid!, id);
+    final expired = asInt(c['until']) < st.now();
+    return _page(
+      'クーポン',
+      ListView(padding: const EdgeInsets.all(16), children: [
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(border: Border.all(color: alert, width: 2), borderRadius: BorderRadius.circular(16)),
+          child: Column(children: [
+            Muted('${c['shop']}'),
+            const SizedBox(height: 6),
+            Text('${c['title']}', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+            Muted('${fmtMd(asInt(c['until']))}まで${'${c['note']}'.isEmpty ? '' : '・${c['note']}'}'),
+            const SizedBox(height: 14),
+            ValueListenableBuilder<int>(
+              valueListenable: st.clock,
+              builder: (cc, v, _) {
+                final d = jst(st.now());
+                return Text('${fmtMd(st.now())} ${fmtHm(st.now())}:${d.second.toString().padLeft(2, '0')}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600));
+              },
+            ),
+            const Muted('時刻が動いていることを店員が確認します（画面の撮影では使えません）'),
+            const SizedBox(height: 14),
+            if (used != null) ...[
+              const Icon(Icons.check_circle, color: brand, size: 56),
+              const Text('使用済み', style: TextStyle(fontWeight: FontWeight.bold)),
+              Muted(fmtDt(asInt(used['at']))),
+            ] else if (expired)
+              const Tag('期限切れです', color: Colors.grey)
+            else
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: alert, minimumSize: const Size.fromHeight(48)),
+                onPressed: () async {
+                  final ok = await confirm(context, 'クーポンを使いますか？', '${c['title']}\n${c['shop']}\n\n店員の前で押してください。使うと元に戻せません。', ok: '使う', danger: true);
+                  if (!ok) return;
+                  st.useCoupon(sid!, id);
+                  if (mounted) toast(context, 'クーポンを使用しました');
+                },
+                child: const Text('店員の前で「使う」を押す'),
+              ),
+          ]),
+        ),
+      ]),
+      back: true,
+    );
+  }
+
+  Widget _surveyBlock(Doc n) {
+    final v = st.col('svy')['${n['svyId']}'];
+    if (v == null) return const SizedBox();
+    final opts = asList(v['opts']).map((e) => '$e').toList();
+    final a = st.answer('${v['id']}', sid!);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${v['q']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          if (a != null) ...[
+            const SizedBox(height: 8),
+            Text('あなたの回答：${opts[asInt(a['opt'])]}'),
+            const Muted('ご回答ありがとうございました。'),
+          ] else if (asInt(v['until']) < st.now())
+            const Muted('回答期間は終了しました')
+          else ...[
+            for (var i = 0; i < opts.length; i++)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(svyPick == i ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: svyPick == i ? brand : null),
+                title: Text(opts[i]),
+                onTap: () => setState(() => svyPick = i),
+              ),
+            FilledButton(
+              onPressed: () {
+                if (svyPick == null) {
+                  toast(context, '選択肢を1つ選んでください');
+                  return;
+                }
+                st.answerSurvey('${v['id']}', sid!, svyPick!);
+                setState(() => svyPick = null);
+                toast(context, '回答を送信しました');
+              },
+              child: const Text('回答する'),
+            ),
+          ],
+        ]),
+      ),
     );
   }
 }
