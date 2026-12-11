@@ -238,3 +238,19 @@ List<Map<String, dynamic>> coupons0() => [
       {'id': 'CP2', 'title': 'ノート・ルーズリーフ 10%オフ', 'shop': '購買部', 'until': baseTime + 20 * dayMs, 'note': '1人1回', 'years': <int>[]},
       {'id': 'CP3', 'title': 'ドリンクSサイズ 1杯無料', 'shop': '学内カフェ', 'until': baseTime + 10 * dayMs, 'note': '新入生限定', 'years': [1]},
     ];
+
+// ---------- 差別化機能のマスタ（架空） ----------
+const List<String> moods = ['とても良い', '良い', 'ふつう', '少し不安', 'つらい'];
+const Map<String, String> guardians = {
+  'S26E2001': '青木 由美（母）',
+  'S26E2002': '井上 修（父）',
+  'S26J1003': '上田 恵子（母）',
+  'S26I2004': '江口 誠（父）',
+  'S26E3005': '小野 真理（母）',
+  'S26J4006': '加藤 智子（母）',
+};
+List<Map<String, dynamic>> alumniEvents() => [
+      {'id': 'E1', 't': 'ホームカミングデー2027', 'd': baseTime + 40 * dayMs, 'p': '本学キャンパス'},
+      {'id': 'E2', 't': '業界別OB・OG交流会（IT・金融）', 'd': baseTime + 18 * dayMs, 'p': 'オンライン'},
+      {'id': 'E3', 't': '卒業生のためのキャリア相談会', 'd': baseTime + 25 * dayMs, 'p': '東京サテライト'},
+    ];

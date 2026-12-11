@@ -121,7 +121,7 @@ class MockBanner extends StatelessWidget {
   const MockBanner({super.key, required this.mode, required this.onMode});
   final int mode;
   final ValueChanged<int> onMode;
-  static const labels = ['学生アプリ', '管理Web', '操作パネル', '検証ガイド'];
+  static const labels = ['学生アプリ', '管理Web', '操作パネル', '検証ガイド', '保護者ビュー'];
 
   @override
   Widget build(BuildContext context) {

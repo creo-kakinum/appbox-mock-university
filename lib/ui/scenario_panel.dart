@@ -24,6 +24,8 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
   int scen = 0;
   final cpT = TextEditingController(text: 'カレーライス 100円引き'), cpS = TextEditingController(text: '第2学食'), cpD = TextEditingController(text: '7');
   String cpY = '';
+  String bStu = testStudents.first.id, alStu = testStudents.first.id;
+  String? bCourse;
 
   Widget _box(String title, List<Widget> c) => SizedBox(width: 340, child: Section(title, c));
 
@@ -31,7 +33,7 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
   Widget build(BuildContext context) {
     return StoreBuilder(builder: (context) {
       final assigns = st.notices.where((n) => n['type'] == 'assign').toList();
-      final sent = st.notices.where((n) => ['notice', 'cancel', 'room'].contains(n['type'])).toList();
+      final sent = st.notices.where(st.staffSent).toList();
       if (subAssign == null || !assigns.any((a) => a['id'] == subAssign)) subAssign = assigns.isEmpty ? null : '${assigns.first['id']}';
       if (readNotice == null || !sent.any((a) => a['id'] == readNotice)) readNotice = sent.isEmpty ? null : '${sent.first['id']}';
       final mails = st.col('mail').values.toList()..sort((a, b) => asInt(b['at']).compareTo(asInt(a['at'])));
@@ -173,6 +175,32 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
           _box('他の学生のアンケート回答', [
             OutlinedButton(onPressed: () => toast(context, '${st.simulateSurveyAnswers()}人が回答しました'), child: const Text('配信中のアンケートに約半数が回答する')),
             const Muted('テスト用の6名を除く模擬学生が回答します。'),
+          ]),
+          _box('教室のビーコン（APPBOX来店検知）', [
+            Builder(builder: (_) {
+              final d = jst(st.now()).weekday - 1;
+              final cs = courses.where((c) => c.day == d).toList();
+              if (bCourse == null || !cs.any((c) => c.id == bCourse)) bCourse = cs.isEmpty ? null : cs.first.id;
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Pick<String>(label: '学生', value: bStu, items: {for (final s in testStudents) s.id: '${s.id} ${s.name}'}, onChanged: (v) => setState(() => bStu = v)),
+                const SizedBox(height: 8),
+                if (bCourse != null) Pick<String>(label: '今日の授業', value: bCourse!, items: {for (final c in cs) c.id: '${c.period}限 ${c.name}（${c.room}）'}, onChanged: (v) => setState(() => bCourse = v)) else const Muted('今日は授業がありません。'),
+                const SizedBox(height: 8),
+                FilledButton(onPressed: bCourse == null ? null : () => toast(context, st.beaconEnter(bStu, bCourse!)), child: const Text('教室に入る（ビーコン検知）')),
+              ]);
+            }),
+            const Muted('教室のビーコン圏内に入ると、コード入力なしで出席が付き、学生に通知が届きます。'),
+          ]),
+          _box('卒業後の表示（校友モード）', [
+            Pick<String>(label: '学生', value: alStu, items: {for (final s in testStudents) s.id: '${s.id} ${s.name}${st.isAlumni(s.id) ? '（卒業後）' : ''}'}, onChanged: (v) => setState(() => alStu = v)),
+            const SizedBox(height: 8),
+            OutlinedButton(
+                onPressed: () {
+                  st.toggleAlumni(alStu);
+                  toast(context, st.isAlumni(alStu) ? '卒業後の表示にしました' : '在学中の表示に戻しました');
+                },
+                child: const Text('卒業後の表示に切り替える／戻す')),
+            const Muted('学生証が校友会員証になり、同窓会イベントや証明書発行を続けて使えます。'),
           ]),
           _box('検証データの初期化（クレオ管理者）', [
             Pick<int>(label: 'シナリオ', value: scen, items: {for (var i = 0; i < scenarios.length; i++) i: scenarios[i].name}, onChanged: (v) => setState(() => scen = v)),

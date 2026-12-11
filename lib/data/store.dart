@@ -66,7 +66,7 @@ class AppStore extends ChangeNotifier {
   AppStore(this.backend);
   final Backend backend;
   final AiEngine ai = AiEngine();
-  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc'];
+  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt'];
   final Map<String, Map<String, Doc>> d = {for (final c in cols) c: <String, Doc>{}};
   final List<Student> roster0 = buildRoster0();
   final int loadAt = DateTime.now().millisecondsSinceEpoch;
@@ -222,6 +222,7 @@ class AppStore extends ChangeNotifier {
   void tick() {
     if (!ready) return;
     final t = now();
+    escalate();
     // 図書館の返却期限のお知らせ
     for (final sid in loan0.keys) {
       if (!alive(sid)) continue;
@@ -822,6 +823,11 @@ class AppStore extends ChangeNotifier {
       sc += 5;
       r.add('図書の長期延滞');
     }
+    final mv = moodOf(s.id);
+    if (mv != null && mv >= 3) {
+      sc += mv == 4 ? 25 : 15;
+      r.add('気持ちチェック「${moods[mv]}」');
+    }
     return (score: sc, reasons: r);
   }
 
@@ -833,6 +839,7 @@ class AppStore extends ChangeNotifier {
       'title': '学生課からのお知らせ（面談のご案内）',
       'body': '${s.name}さん、最近の学生生活で困っていることはありませんか。学生課で個別にお話を聞く時間を設けています。AI相談の「窓口の来訪予約」から都合のよい時間を選んでください。',
       'important': true,
+      'personal': true,
       'recipients': [s.id],
       'createdAt': now(),
       'by': m.dept,
@@ -841,6 +848,122 @@ class AppStore extends ChangeNotifier {
     put('riskc', s.id, {'at': now(), 'by': m.name});
     audit(m.name, '面談の案内', s.id, '', '送信');
   }
+
+  // ---------- 差別化：届くまで追いかける ----------
+  /// 職員が配信した連絡（と初期データ）。図書館・出席などの自動通知や個別の案内は含めない
+  bool staffSent(Doc n) => ['notice', 'cancel', 'room'].contains(n['type']) && (n['id'] == 'N0' || n['id'] == 'N1' || (n['byEmail'] != null && n['personal'] != true));
+  Map<String, bool> get escCfg {
+    final m = asDoc(d['meta']!['esc']);
+    return {for (final k in ['on24', 'on48', 'on72']) k: m[k] != false};
+  }
+
+  void toggleEsc(Staff m, String k) {
+    final c = escCfg;
+    put('meta', 'esc', {...c, k: !c[k]!});
+    audit(m.name, '自動エスカレーション設定', k, c[k]! ? '有効' : '無効', c[k]! ? '無効' : '有効');
+  }
+
+  void escalate() {
+    final t = now(), cfg = escCfg;
+    for (final n in notices) {
+      if (n['important'] != true || asInt(n['createdAt']) > t || !staffSent(n)) continue;
+      final age = t - asInt(n['createdAt']);
+      final un = recips(n).where((s) => !isRead(n, s)).toList();
+      if (un.isEmpty) continue;
+      final base = d['notices']![n['id']] ?? n;
+      if (cfg['on24']! && age >= 24 * hourMs && base['esc24'] == null) {
+        put('notices', '${n['id']}', {...base, 'esc24': t, 'renotify': [...asList(base['renotify']), {'at': t, 'sids': un, 'auto': true}]});
+        audit('自動配信', '未読者へ自動再通知（24時間）', '${n['title']}', '', '${un.length}人');
+        continue;
+      }
+      if (cfg['on48']! && age >= 48 * hourMs && base['esc48'] == null) {
+        var k = 0;
+        for (final sid in un) {
+          final sh = asDoc(acct(sid)['share']);
+          if (sh['notice'] == true) {
+            put('gnote', '${n['id']}__$sid', {'sid': sid, 'at': t, 'text': '「${n['title']}」をご本人がまだ確認していません。ご家庭でもお声がけをお願いします。'});
+            k++;
+          }
+        }
+        put('notices', '${n['id']}', {...base, 'esc48': t, 'esc48n': k});
+        audit('自動配信', '保護者へ通知（48時間・共有に同意した人のみ）', '${n['title']}', '', '$k人');
+        continue;
+      }
+      if (cfg['on72']! && age >= 72 * hourMs && base['esc72'] == null) {
+        put('notices', '${n['id']}', {...base, 'esc72': t});
+        mail('${base['byEmail'] ?? 'kyomu@sakura.example'}', '【未読者リスト】${n['title']}（${un.length}人）');
+        audit('自動配信', '担当職員へ未読者リストを送付（72時間）', '${n['title']}', '', '${un.length}人');
+      }
+    }
+  }
+
+  /// 既読されやすい時刻（昼休み12:10・夕方18:30）のうち、次に来るもの
+  int bestTime() {
+    final t = now();
+    final d0 = parseDateKey(dateKey(t));
+    return [d0 + 12 * hourMs + 10 * minMs, d0 + 18 * hourMs + 30 * minMs, d0 + dayMs + 12 * hourMs + 10 * minMs].firstWhere((x) => x > t + 10 * minMs);
+  }
+
+  // ---------- 差別化：気持ちチェックイン ----------
+  String weekKey() => dateKey(weekStart());
+  int? myMood(String sid) {
+    final m = d['mood']!['${sid}__${weekKey()}'];
+    return m == null ? null : asInt(m['v']);
+  }
+
+  void setMood(String sid, int v) => put('mood', '${sid}__${weekKey()}', {'v': v, 'at': now()});
+  int? moodOf(String sid) {
+    final m = myMood(sid);
+    if (m != null) return m;
+    if (testStudents.any((t) => t.id == sid)) return null;
+    final r = fnv('$sid${weekKey()}m') % 100;
+    return r < 6 ? 4 : (r < 14 ? 3 : null);
+  }
+
+  String moodHelp(String sid) {
+    final id = uid('Q');
+    final ticket = 'U-${1000 + fnv(id) % 9000}';
+    put('consults', id, {
+      'sid': sid,
+      'createdAt': now(),
+      'status': 'handoff',
+      'dept': '学生課',
+      'ticket': ticket,
+      'theme': '学生生活',
+      'handoffAt': now(),
+      'msgs': [
+        {'role': 'sys', 'text': '気持ちチェックから学生相談室（学生課）に相談を受け付けました（受付番号 $ticket）', 'at': now()}
+      ],
+    });
+    return id;
+  }
+
+  // ---------- 差別化：ビーコン自動出席 ----------
+  String beaconEnter(String sid, String cid) {
+    final s = stu(sid), c = courseById(cid);
+    if (s == null || c == null) return '今日は授業がありません';
+    if (!isEnrolled(s, c)) return 'この学生はこの授業を履修していません';
+    final dk = dateKey(now());
+    if (attended(cid, dk, sid)) return 'すでに出席済みです';
+    put('att', '${cid}__${dk}__$sid', {'at': now(), 'by': 'beacon'});
+    final nid = 'BC_${cid}_${dk}_$sid';
+    put('notices', nid, {'id': nid, 'type': 'notice', 'title': '出席を登録しました（${c.name}）', 'body': '教室（${c.room}）のビーコンを検知したため、自動で出席を登録しました。', 'important': false, 'recipients': [sid], 'createdAt': now(), 'by': '出席（自動）'});
+    return '${s.name}さんが教室に入り、自動で出席が付きました';
+  }
+
+  // ---------- 差別化：保護者との情報共有・校友モード ----------
+  void toggleShare(String sid, String k) {
+    final a = acct(sid);
+    final cur = {'att': false, 'notice': false, 'fee': false, ...asDoc(a['share']).map((kk, v) => MapEntry(kk, v == true))};
+    final nx = {...cur, k: !cur[k]!};
+    put('acct', sid, {...a, 'share': nx.values.any((v) => v) ? nx : null, 'shareAt': now()});
+    audit(sid, '保護者との情報共有', k, cur[k]! ? '共有' : '非共有', nx[k]! ? '共有' : '非共有');
+  }
+
+  bool isAlumni(String sid) => acct(sid)['alumni'] == true;
+  void toggleAlumni(String sid) => put('acct', sid, {...acct(sid), 'alumni': !isAlumni(sid)});
+  bool joined(String sid, String eid) => d['evt']!.containsKey('${sid}__$eid');
+  void joinEvent(String sid, String eid) => put('evt', '${sid}__$eid', {'at': now()});
 
   void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});
 }

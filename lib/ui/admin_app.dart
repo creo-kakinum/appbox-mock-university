@@ -251,7 +251,7 @@ class _AdminAppState extends State<AdminApp> {
     final rr = imp.isEmpty ? 0.0 : imp.map(st.readRate).reduce((a, b) => a + b) / imp.length;
     final cs = st.col('consults').values.toList();
     final self = cs.isEmpty ? 0.0 : cs.where((c) => c['status'] == 'ai').length / cs.length;
-    final sent = st.notices.where((n) => ['notice', 'cancel', 'room'].contains(n['type'])).toList();
+    final sent = st.notices.where(st.staffSent).toList();
     final wk = sent.where((n) => asInt(n['createdAt']) > st.now() - 7 * dayMs).length;
     return _pageList('ダッシュボード', [
       Wrap(spacing: 10, children: [
@@ -292,6 +292,14 @@ class _AdminAppState extends State<AdminApp> {
         f(TextField(controller: sDate, decoration: const InputDecoration(labelText: '対象日（休講・教室変更）YYYY-MM-DD'))),
         f(TextField(controller: sRoom, decoration: const InputDecoration(labelText: '変更後の教室（教室変更）'))),
         f(TextField(controller: sAt, decoration: const InputDecoration(labelText: '配信日時（予約）YYYY-MM-DD HH:MM・空欄なら今すぐ'))),
+        f(OutlinedButton(
+            onPressed: () {
+              final t = st.bestTime();
+              final j = jst(t);
+              setState(() => sAt.text = '${dateKey(t)} ${j.hour.toString().padLeft(2, '0')}:${j.minute.toString().padLeft(2, '0')}');
+              toast(context, '既読されやすい ${fmtDt(t)} を配信日時に入れました');
+            },
+            child: const Text('既読されやすい時刻を選ぶ'))),
       ]),
       Align(alignment: Alignment.centerLeft, child: OutlinedButton(onPressed: _template, child: const Text('種別・科目・日付から定型文を入れる'))),
       const SizedBox(height: 12),
@@ -388,12 +396,13 @@ class _AdminAppState extends State<AdminApp> {
   final vTitle = TextEditingController(text: '学生生活アンケート'), vQ = TextEditingController(text: '学生アプリで一番よく使う機能はどれですか？'), vOpts = TextEditingController(text: '学生証\n時間割・休講の確認\nAI学生相談\nクーポン'), vDays = TextEditingController(text: '7');
   String? vErr;
   Widget _reads() {
-    final ns = st.notices.where((n) => ['notice', 'cancel', 'room'].contains(n['type']) && (me!.role != '教員' || n['byEmail'] == me!.email)).toList();
+    final ns = st.notices.where((n) => st.staffSent(n) && (me!.role != '教員' || n['byEmail'] == me!.email)).toList();
     if (ns.isEmpty) return _pageList('既読管理', [const Muted('配信した連絡がありません。')]);
     final n = ns.firstWhere((x) => x['id'] == sel, orElse: () => ns.first);
     final r = st.recips(n), un = r.where((s) => !st.isRead(n, s)).toList();
     final rd = r.length - un.length;
     return _pageList('既読管理', [
+      _escCard(),
       Pick<String>(label: '連絡を選ぶ', value: '${n['id']}', items: {for (final x in ns) '${x['id']}': '${fmtDt(asInt(x['createdAt']))} ${x['important'] == true ? '【重要】' : ''}${x['title']}'}, onChanged: (v) => setState(() => sel = v)),
       const SizedBox(height: 12),
       Card(
@@ -408,7 +417,9 @@ class _AdminAppState extends State<AdminApp> {
             ]),
             Muted('既読 $rd人 / 対象 ${r.length}人・未読 ${un.length}人'),
             if (n['pushedAt'] != null) Muted('プッシュ送信：登録から${((asInt(n['pushedAt']) - asInt(n['createdAt'])) / 1000).round()}秒で配信基盤へ'),
-            if (asList(n['renotify']).isNotEmpty) Muted('再通知の履歴：${asList(n['renotify']).map((x) => '${fmtDt(asInt(asDoc(x)['at']))} ${asList(asDoc(x)['sids']).length}人').join('、')}'),
+            if (asList(n['renotify']).isNotEmpty) Muted('再通知の履歴：${asList(n['renotify']).map((x) => '${fmtDt(asInt(asDoc(x)['at']))} ${asList(asDoc(x)['sids']).length}人${asDoc(x)['auto'] == true ? '（自動）' : ''}').join('、')}'),
+            if (n['esc48'] != null) Muted('保護者への通知：${fmtDt(asInt(n['esc48']))}（${asInt(n['esc48n'])}人）'),
+            if (n['esc72'] != null) Muted('担当職員へ未読者リスト送付：${fmtDt(asInt(n['esc72']))}'),
             const SizedBox(height: 10),
             Wrap(spacing: 8, children: [
               FilledButton(
@@ -867,6 +878,24 @@ extension _AdminMore on _AdminAppState {
           ),
         ),
     ]);
+  }
+}
+
+extension _AdminEsc on _AdminAppState {
+  /// 届くまで追いかける（重要連絡の自動フォロー）の設定
+  Widget _escCard() {
+    final cfg = st.escCfg;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('届くまで追いかける（重要連絡の自動フォロー）', style: TextStyle(fontWeight: FontWeight.bold)),
+          const Muted('重要連絡が未読のままのとき、時間の経過に合わせて自動で手を打ちます。'),
+          for (final e in const [['on24', '24時間後', '未読の学生だけに自動で再通知'], ['on48', '48時間後', '情報共有に同意している学生の保護者に知らせる'], ['on72', '72時間後', '担当職員に未読者リストを送る']])
+            SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text('${e[1]}　${e[2]}'), value: cfg[e[0]]!, onChanged: (_) => st.toggleEsc(me!, e[0])),
+        ]),
+      ),
+    );
   }
 }
 

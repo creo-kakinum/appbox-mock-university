@@ -5,6 +5,7 @@ import 'data/store.dart';
 import 'env.dart';
 import 'ui/admin_app.dart';
 import 'ui/common.dart';
+import 'ui/guardian.dart';
 import 'ui/guide.dart';
 import 'ui/scenario_panel.dart';
 import 'ui/splash.dart';
@@ -37,7 +38,7 @@ class UniApp extends StatelessWidget {
   }
 }
 
-enum AppMode { student, admin, panel, guide }
+enum AppMode { student, admin, panel, guide, guardian }
 
 class RootShell extends StatefulWidget {
   const RootShell({super.key});
@@ -59,6 +60,8 @@ class _RootShellState extends State<RootShell> {
         return 'MOCK-PANEL';
       case AppMode.guide:
         return 'MOCK-GUIDE';
+      case AppMode.guardian:
+        return 'GUARDIAN';
     }
   }
 
@@ -81,6 +84,8 @@ class _RootShellState extends State<RootShell> {
         body = Env.isMock ? const ScenarioPanel() : const SizedBox();
       case AppMode.guide:
         body = Env.isMock ? const GuideScreen() : const SizedBox();
+      case AppMode.guardian:
+        body = const GuardianView();
     }
     return Scaffold(
       body: SafeArea(

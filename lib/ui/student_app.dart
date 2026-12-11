@@ -372,6 +372,7 @@ class _StudentAppState extends State<StudentApp> {
 
   // ---------- 学生証（REQ-UNI-005） ----------
   Widget _idCard(Student s) {
+    if (st.isAlumni(s.id)) return _alumni(s);
     final unread = st.myNotices(sid!).where((n) => n['important'] == true && !st.isRead(n, sid!)).toList();
     return _page(
       'デジタル学生証',
@@ -431,6 +432,8 @@ class _StudentAppState extends State<StudentApp> {
           ),
         ),
         const SizedBox(height: 14),
+        _briefing(s),
+        const SizedBox(height: 14),
         Row(children: [const Text('未読の重要連絡', style: TextStyle(fontWeight: FontWeight.bold)), const SizedBox(width: 6), if (unread.isNotEmpty) Tag('${unread.length}件', color: alert)]),
         const SizedBox(height: 6),
         if (unread.isEmpty) const Muted('未読の重要連絡はありません。'),
@@ -438,6 +441,8 @@ class _StudentAppState extends State<StudentApp> {
         const SizedBox(height: 10),
         const Text('今日の授業', style: TextStyle(fontWeight: FontWeight.bold)),
         ..._today(s),
+        const SizedBox(height: 10),
+        _moodCard(),
       ]),
     );
   }
@@ -847,6 +852,7 @@ class _StudentAppState extends State<StudentApp> {
           value: a['notif'] == 'granted',
           onChanged: (v) => v ? _askNotif() : st.setNotif(sid!, false),
         ),
+        _shareCard(),
         ListTile(title: const Text('ログアウト'), onTap: _logout),
         ListTile(title: const Text('アカウントの削除', style: TextStyle(color: alert)), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('del'))),
         const Padding(padding: EdgeInsets.all(16), child: Muted('アプリ版 1.0.0')),
@@ -1180,6 +1186,205 @@ extension _More on _StudentAppState {
               child: const Text('回答する'),
             ),
           ],
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------- 差別化機能（先回り案内・気持ちチェック・校友モード・保護者共有） ----------
+extension _Diff on _StudentAppState {
+  /// 今日のあなたへ：AIが今日気をつけることをまとめて先回りで知らせる
+  List<(Color, String, VoidCallback)> _briefItems(Student s) {
+    final t = st.now(), out = <(Color, String, VoidCallback)>[];
+    final d = jst(t).weekday - 1, dk = dateKey(t);
+    void goTab(int i) => setState(() {
+          sub = null;
+          tab = i;
+        });
+    void goSub(String k, [String? id]) => setState(() => sub = _Sub(k, id));
+    final today = courses.where((c) => c.day == d && isEnrolled(s, c)).toList()..sort((a, b) => a.period - b.period);
+    final canc = today.where((c) => st.slotState(c, d).cancelled).toList();
+    if (canc.isNotEmpty) out.add((alert, '${canc.map((c) => '${c.period}限「${c.name}」').join('、')}は休講です。空いた時間に図書館の自習席（空き ${20 + fnv(dk) % 30}席）はいかがですか。', () => goSub('lib')));
+    if (d < 5) {
+      for (final c in today.where((c) => !st.slotState(c, d).cancelled)) {
+        final hm = periodTimes[c.period - 1].split(':');
+        final start = parseDateKey(dk) + int.parse(hm[0]) * hourMs + int.parse(hm[1]) * minMs;
+        if (t < start) {
+          final x = st.slotState(c, d);
+          out.add((brand, '次の授業は ${c.period}限「${c.name}」（${periodTimes[c.period - 1]}〜・${x.room}${x.moved ? 'に変更' : ''}）です。', () => goTab(1)));
+          break;
+        }
+      }
+    }
+    for (final a in st.myAssign(s.id)) {
+      final due = asInt(a['due']);
+      if (!st.submitted(a, s.id) && due > t && due - t < 48 * hourMs) out.add((caution, '「${a['title']}」の締切まであと${dur(due - t)}です。まだ提出されていません。', () => goTab(1)));
+    }
+    for (final l in st.loans(s.id)) {
+      if (l.due - t < 2 * dayMs) out.add((l.due < t ? alert : caution, '「${l.book.title}」の返却期限${l.due < t ? 'を過ぎています' : 'が近づいています（${fmtMd(l.due)}）'}。', () => goSub('lib')));
+    }
+    for (final c in st.coupons(s)) {
+      final u = asInt(c['until']);
+      if (st.couponUsed(s.id, '${c['id']}') == null && u > t && u - t < 2 * dayMs) out.add((brand, '「${c['shop']}」のクーポン（${c['title']}）が${fmtMd(u)}で期限切れになります。', () => goSub('cpnUse', '${c['id']}')));
+    }
+    for (final n in st.myNotices(s.id)) {
+      if (n['type'] == 'survey' && st.answer('${n['svyId']}', s.id) == null) out.add((brand, 'アンケート「${'${n['title']}'.replaceAll('【アンケート】', '')}」への回答をお願いします（1分で終わります）。', () => goSub('notice', '${n['id']}')));
+    }
+    for (final c in courses.where((c) => isEnrolled(s, c))) {
+      final r = st.attStat(s, c);
+      if (r.n >= 3 && r.a / r.n < .7) out.add((alert, '「${c.name}」の出席率が${(r.a / r.n * 100).round()}%です。このままだと単位の取得に影響するかもしれません。', () => goTab(1)));
+    }
+    return out.take(5).toList();
+  }
+
+  Widget _briefing(Student s) {
+    final items = _briefItems(s);
+    final h = jst(st.now()).hour;
+    final greet = h < 11 ? 'おはようございます' : (h < 17 ? 'こんにちは' : 'こんばんは');
+    return Card(
+      shape: RoundedRectangleBorder(side: const BorderSide(color: brand), borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Row(children: [Tag('AI'), Text('今日のあなたへ', style: TextStyle(fontWeight: FontWeight.bold))]),
+          const SizedBox(height: 6),
+          Text('$greet、${s.name.split(' ').last}さん。${items.isEmpty ? '今日は特に気をつけることはありません。よい一日を！' : '今日気をつけたいことをまとめました。'}'),
+          for (final it in items)
+            InkWell(
+              onTap: it.$3,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Padding(padding: const EdgeInsets.only(top: 6, right: 8), child: Icon(Icons.circle, size: 8, color: it.$1)),
+                  Expanded(child: Text(it.$2, style: const TextStyle(fontSize: 14))),
+                  const Icon(Icons.chevron_right, size: 18),
+                ]),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  /// 気持ちチェックイン（週1回）
+  Widget _moodCard() {
+    final m = st.myMood(sid!);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(m == null ? '今週の調子はどうですか？' : '今週の気持ちチェック', style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          if (m == null) ...[
+            const Muted('タップするだけで記録できます。回答は学生課の支援にだけ使います。'),
+            const SizedBox(height: 8),
+            Row(children: [
+              for (var i = 0; i < moods.length; i++)
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      st.setMood(sid!, i);
+                      toast(context, i >= 3 ? '記録しました。いつでも相談してくださいね' : '記録しました');
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(children: [
+                        Icon([Icons.sentiment_very_satisfied, Icons.sentiment_satisfied, Icons.sentiment_neutral, Icons.sentiment_dissatisfied, Icons.sentiment_very_dissatisfied][i], size: 28, color: i >= 3 ? caution : brand),
+                        Text(moods[i], style: const TextStyle(fontSize: 10)),
+                      ]),
+                    ),
+                  ),
+                ),
+            ]),
+          ] else ...[
+            Text('記録しました：${moods[m]}'),
+            if (m >= 3) ...[
+              const SizedBox(height: 4),
+              const Text('話してくれてありがとうございます。ひとりで抱えこまずに、いつでも相談してくださいね。'),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                FilledButton(
+                    onPressed: () => setState(() {
+                          chatId = st.moodHelp(sid!);
+                          sub = const _Sub('resv');
+                        }),
+                    child: const Text('学生相談室に予約する')),
+                OutlinedButton(onPressed: () => setState(() => tab = 3), child: const Text('AIに話してみる')),
+              ]),
+            ] else
+              const Muted('来週もまた教えてください。'),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  /// 卒業後の校友モード
+  Widget _alumni(Student s) {
+    return _page(
+      '校友会員証',
+      ListView(padding: const EdgeInsets.all(14), children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), gradient: const LinearGradient(colors: [Color(0xFF1E2A44), Color(0xFF2B3A5F), Color(0xFF6B5A2E)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+          child: DefaultTextStyle(
+            style: const TextStyle(color: Colors.white),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('$univName　校友会員証', style: TextStyle(fontSize: 11, color: Colors.white70)),
+              const SizedBox(height: 8),
+              Text(s.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+              Text('校友番号 AL-${s.id.substring(1)}', style: const TextStyle(fontSize: 15, letterSpacing: 1)),
+              Text('${s.fac} 2027年3月卒業', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                child: Row(children: [
+                  ValueListenableBuilder<int>(valueListenable: st.clock, builder: (c, v, _) => QrImageView(data: st.qrToken(s.id, st.qrWin()), size: 96, backgroundColor: Colors.white, padding: EdgeInsets.zero)),
+                  const SizedBox(width: 10),
+                  const Expanded(child: Text('卒業後も図書館や施設を利用できます。', style: TextStyle(color: Colors.black87, fontSize: 12))),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Card(child: ListTile(title: Text('卒業後も同じアプリで', style: TextStyle(fontWeight: FontWeight.bold)), subtitle: Text('在学中と同じアカウントのまま、証明書の発行・同窓会イベント・キャリア支援を使えます。'))),
+        const Text('同窓会・卒業生イベント', style: TextStyle(fontWeight: FontWeight.bold)),
+        for (final e in alumniEvents())
+          Card(
+            child: ListTile(
+              title: Text('${e['t']}'),
+              subtitle: Text('${fmtMd(asInt(e['d']))}・${e['p']}'),
+              trailing: st.joined(s.id, '${e['id']}')
+                  ? const Tag('参加予定')
+                  : OutlinedButton(
+                      onPressed: () {
+                        st.joinEvent(s.id, '${e['id']}');
+                        toast(context, '参加を申し込みました');
+                      },
+                      child: const Text('参加する')),
+            ),
+          ),
+        ListTile(title: const Text('卒業証明書・成績証明書の発行'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('cert'))),
+      ]),
+    );
+  }
+
+  /// 保護者との情報共有（本人の同意制）
+  Widget _shareCard() {
+    final sh = asDoc(st.acct(sid!)['share']);
+    return Card(
+      margin: const EdgeInsets.all(12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('保護者との情報共有', style: TextStyle(fontWeight: FontWeight.bold)),
+          const Muted('許可した項目だけを、保護者向けの画面でご家族が確認できます。いつでも変更できます。'),
+          for (final e in const [['att', '出席の状況'], ['notice', '大学からの重要連絡と確認状況'], ['fee', '学費の納入状況']])
+            SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(e[1]), value: sh[e[0]] == true, onChanged: (_) => st.toggleShare(sid!, e[0])),
         ]),
       ),
     );
