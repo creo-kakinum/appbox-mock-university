@@ -1,0 +1,103 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../data/store.dart';
+import 'common.dart';
+
+const List<List<dynamic>> guideScenarios = [
+  ['S1', '休講・教室変更が履修者に届く', ['管理Web：kyomu@ でログイン（確認コードは操作パネル）', '「連絡の配信」で 統計学入門・休講・今日の日付・重要 を配信', '学生アプリ（青木 遥）に通知が届き、時間割に「休講」が表示される', '教室変更を配信し、時間割の教室が変わる', '既読管理で既読率を確認し、操作パネルで他の学生を既読にしてから「未読に再通知」'], 'REQ-UNI-006/007/008/015/016'],
+  ['S2', '課題締切の24時間前通知', ['操作パネルのLMSスタブで課題を登録（締切28時間後）', '学生アプリに課題の通知が届き、時間割の課題一覧に出る', '1人だけ「LMSで提出」', '模擬時刻を +6時間 進め、未提出の学生だけに締切通知が届く'], 'REQ-UNI-007/020/024'],
+  ['S3', 'AI学生相談と窓口引き継ぎ', ['AI相談で「何単位まで履修できる？」と質問', '根拠の規程と「有人確認が必要」が表示される', '「窓口に引き継ぐ」で受付番号が出る。来訪予約をする', '管理Web：kyomu@ で相談に回答し、学生アプリに届く', '根拠の無い質問（例：学食のおすすめは？）で推測せず引き継ぎを案内する'], 'REQ-UNI-009/010/018'],
+  ['S4', '規程改訂と公開日', ['初期化で「S3 規程改訂」を選ぶ', 'AIに上限単位を質問すると第1版（49単位）で答える', '模擬時刻を +1日 進めると第2版（46単位）で答える', '管理Web（gakusei@）のナレッジ管理で改訂し、公開日前は使われないことを確認'], 'REQ-UNI-017'],
+  ['S5', '学生証・同意・アカウント', ['初回起動で同意しないと先に進めない', '通知を「許可しない」にしてもお知らせ一覧で確認できる', '学生証のQRが60秒で変わり、操作パネルで「61秒前の画像」は認証されない', '規約改訂を公開すると再同意を求められる', 'アカウント削除を申請し、+4日進めると削除され完了メールが送られる'], 'REQ-UNI-001〜005/011'],
+  ['S6', '管理Webの認証・権限・CSV・ログ', ['パスワードを5回誤るとロックされ、+1時間で解除される', 'kyoin@ は多要素認証を設定するまで業務画面に入れない', '教員で「相談の有人対応」を開くと権限がない旨が表示される', 'kyomu@ で学務CSVのサンプルを検証→差分確認→反映', '操作ログに変更前後の値が記録される'], 'REQ-UNI-012/013/014/021'],
+];
+
+class GuideScreen extends StatefulWidget {
+  const GuideScreen({super.key});
+  @override
+  State<GuideScreen> createState() => _GuideScreenState();
+}
+
+class _GuideScreenState extends State<GuideScreen> {
+  Set<String> done = {};
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) setState(() => done = (p.getStringList('guide-done') ?? []).toSet());
+    });
+  }
+
+  Future<void> _toggle(String k, bool v) async {
+    setState(() => v ? done.add(k) : done.remove(k));
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('guide-done', done.toList());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StoreBuilder(builder: (context) {
+      final fb = st.col('fb').entries.toList()..sort((a, b) => asInt(b.value['at']).compareTo(asInt(a.value['at'])));
+      final noPlan = fb.where((e) => (e.value['plan'] ?? '') == '').length;
+      final severe = fb.where((e) => e.value['sev'] == '重大' && (e.value['plan'] ?? '') == '').length;
+      return ListView(padding: const EdgeInsets.all(16), children: [
+        Text('検証ガイド・指摘一覧', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        Wrap(spacing: 10, children: [
+          Chip(label: Text('実施済みシナリオ ${guideScenarios.where((g) => done.contains(g[0])).length} / ${guideScenarios.length}')),
+          Chip(label: Text('指摘 ${fb.length}件')),
+          Chip(label: Text('対応方針が未決 $noPlan件')),
+          Chip(label: Text('未解決の重大な指摘 $severe件')),
+        ]),
+        const SizedBox(height: 8),
+        for (final g in guideScenarios)
+          Card(
+            child: ExpansionTile(
+              leading: Checkbox(value: done.contains(g[0]), onChanged: (v) => _toggle('${g[0]}', v ?? false)),
+              title: Text('${g[0]} ${g[1]}'),
+              subtitle: Text('${g[3]}'),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (var i = 0; i < (g[2] as List).length; i++) Text('${i + 1}. ${(g[2] as List)[i]}')],
+            ),
+          ),
+        const SizedBox(height: 12),
+        const Text('指摘・要望（画面から送信されたもの）', style: TextStyle(fontWeight: FontWeight.bold)),
+        if (fb.isEmpty) const Muted('まだ指摘はありません。上の帯の「指摘を送る」から送れます。'),
+        ...fb.map((e) {
+          final f = e.value;
+          final shot = '${f['shot'] ?? ''}';
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (shot.startsWith('data:image/'))
+                  Padding(padding: const EdgeInsets.only(right: 10), child: Image.memory(base64Decode(shot.split(',').last), width: 90)),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Wrap(children: [f['sev'] == '重大' ? const Tag('重大', color: alert) : const Tag('通常', color: Colors.grey), Tag('${f['kind']}'), Text('${f['screen']}')]),
+                    Text('${f['text']}'),
+                    Muted('${fmtDt(asInt(f['at']))}・${f['tester'] ?? ''}・${f['device'] ?? ''}'),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: 220,
+                      child: Pick<String>(
+                        label: '対応方針',
+                        value: '${f['plan'] ?? ''}',
+                        items: const {'': '未決', '反映': '反映', '次期': '次期', '対応しない': '対応しない'},
+                        onChanged: (v) => st.put('fb', e.key, {...f, 'plan': v}),
+                      ),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        }),
+      ]);
+    });
+  }
+}

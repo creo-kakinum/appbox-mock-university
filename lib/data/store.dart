@@ -1,0 +1,639 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../ai/ai_engine.dart';
+import 'backend.dart';
+import 'master.dart';
+
+typedef Doc = Map<String, dynamic>;
+
+Doc asDoc(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+List<dynamic> asList(dynamic v) {
+  if (v is List) return v.where((e) => e != null).toList();
+  if (v is Map) {
+    final ks = v.keys.map((k) => '$k').toList()..sort((a, b) => (int.tryParse(a) ?? 0).compareTo(int.tryParse(b) ?? 0));
+    return ks.map((k) => v[k]).where((e) => e != null).toList();
+  }
+  return [];
+}
+
+int asInt(dynamic v, [int d = 0]) => v is num ? v.toInt() : (int.tryParse('$v') ?? d);
+
+// ---------- 日時の表示（日本時間） ----------
+DateTime jst(int t) => DateTime.fromMillisecondsSinceEpoch(t, isUtc: true).add(const Duration(hours: 9));
+String _p(int n) => n.toString().padLeft(2, '0');
+String fmtMd(int t) {
+  final d = jst(t);
+  return '${d.month}/${d.day}(${'月火水木金土日'[d.weekday - 1]})';
+}
+
+String fmtHm(int t) {
+  final d = jst(t);
+  return '${_p(d.hour)}:${_p(d.minute)}';
+}
+
+String fmtYmd(int t) {
+  final d = jst(t);
+  return '${d.year}/${_p(d.month)}/${_p(d.day)}';
+}
+
+String fmtDt(int t) => '${fmtMd(t)} ${fmtHm(t)}';
+String dateKey(int t) {
+  final d = jst(t);
+  return '${d.year}-${_p(d.month)}-${_p(d.day)}';
+}
+
+int parseDateKey(String k) => DateTime.parse('${k}T00:00:00Z').millisecondsSinceEpoch - 9 * hourMs;
+String dur(int ms) {
+  if (ms < 0) ms = 0;
+  final m = ms ~/ minMs;
+  if (m < 60) return '$m分';
+  final h = m ~/ 60;
+  return h < 48 ? '$h時間${m % 60}分' : '${h ~/ 24}日${h % 24}時間';
+}
+
+final RegExp humanCheck = RegExp(r'履修|単位|学費|授業料|延納|奨学金|卒業要件');
+
+class CsvCheck {
+  final List<String> errors;
+  final List<Student> rows, add, del;
+  final List<List<Student>> chg;
+  CsvCheck(this.errors, this.rows, this.add, this.chg, this.del);
+}
+
+class AppStore extends ChangeNotifier {
+  AppStore(this.backend);
+  final Backend backend;
+  final AiEngine ai = AiEngine();
+  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv'];
+  final Map<String, Map<String, Doc>> d = {for (final c in cols) c: <String, Doc>{}};
+  final List<Student> roster0 = buildRoster0();
+  final int loadAt = DateTime.now().millisecondsSinceEpoch;
+  final ValueNotifier<int> clock = ValueNotifier<int>(0);
+  bool ready = false;
+  String? error;
+  int _seq = 0;
+  Timer? _t;
+  StreamSubscription<void>? _sub;
+
+  Future<void> init() async {
+    await _reload();
+    _sub = backend.changes.listen((_) => _reload());
+    _t = Timer.periodic(const Duration(seconds: 1), (_) {
+      clock.value = now();
+      if (clock.value ~/ 1000 % 3 == 0) tick();
+    });
+  }
+
+  Future<void> _reload() async {
+    try {
+      final all = await backend.loadAll();
+      for (final c in cols) {
+        d[c] = all[c] ?? <String, Doc>{};
+      }
+      error = null;
+    } catch (e) {
+      error = 'データを読み込めませんでした（$e）';
+    }
+    ready = true;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    _sub?.cancel();
+    backend.dispose();
+    super.dispose();
+  }
+
+  Map<String, Doc> col(String c) => d[c]!;
+  void put(String c, String id, Doc doc) {
+    d[c]![id] = doc;
+    notifyListeners();
+    backend.put(c, id, doc).catchError((Object e) {
+      error = '保存に失敗しました（$e）';
+      notifyListeners();
+    });
+  }
+
+  void del(String c, String id) {
+    d[c]!.remove(id);
+    notifyListeners();
+    backend.delete(c, id).catchError((Object e) {});
+  }
+
+  String uid(String p) => '$p${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}${(_seq++).toRadixString(36)}';
+
+  // ---------- 模擬時刻 ----------
+  Doc? get sim => d['meta']!['sim'];
+  int now() {
+    final m = sim;
+    final real = DateTime.now().millisecondsSinceEpoch;
+    if (m == null) return baseTime + (real - loadAt);
+    return asInt(m['base']) + asInt(m['adv']) + (real - asInt(m['resetAt']));
+  }
+
+  int get termsVer => asInt(sim?['terms'], 1);
+  String get termsNote => '${sim?['termsNote'] ?? ''}';
+  String get scenarioName => '${sim?['scenario'] ?? '標準（未初期化）'}';
+
+  void advance(int ms) {
+    final m = sim ?? {'base': baseTime, 'adv': 0, 'resetAt': loadAt, 'scenario': '標準', 'terms': 1};
+    put('meta', 'sim', {...m, 'adv': asInt(m['adv']) + ms});
+    audit('システム', '模擬時刻を進める', '模擬時刻', '', dur(ms));
+  }
+
+  // ---------- 参照 ----------
+  List<Student> get roster {
+    final r = d['meta']!['roster'];
+    if (r == null) return roster0;
+    return asList(r['list']).map((e) => Student.fromJson(asDoc(e))).toList();
+  }
+
+  Student? stu(String? id) {
+    for (final s in roster) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  bool alive(String id) => asDoc(d['acct']![id])['deleted'] != true;
+  Doc acct(String sid) => asDoc(d['acct']![sid]);
+
+  List<Doc> get notices {
+    final m = <String, Doc>{for (final n in notices0()) n['id'] as String: n};
+    d['notices']!.forEach((k, v) => m[k] = v);
+    final l = m.values.toList()..sort((a, b) => asInt(b['createdAt']).compareTo(asInt(a['createdAt'])));
+    return l;
+  }
+
+  Doc? notice(String id) {
+    for (final n in notices) {
+      if (n['id'] == id) return n;
+    }
+    return null;
+  }
+
+  List<Student> targets(Doc t) {
+    final fac = '${t['fac'] ?? ''}', year = '${t['year'] ?? ''}', course = '${t['course'] ?? ''}';
+    final c = courseById(course);
+    return roster.where((s) => alive(s.id) && (fac.isEmpty || s.fac == fac) && (year.isEmpty || '${s.year}' == year) && (course.isEmpty || (c != null && isEnrolled(s, c)))).toList();
+  }
+
+  List<String> recips(Doc n) => n['recipients'] != null ? asList(n['recipients']).map((e) => '$e').toList() : targets(asDoc(n['target'])).map((s) => s.id).toList();
+  bool isRead(Doc n, String sid) => d['reads']!.containsKey('${n['id']}__$sid');
+  double readRate(Doc n) {
+    final r = recips(n);
+    if (r.isEmpty) return 0;
+    return r.where((s) => isRead(n, s)).length / r.length;
+  }
+
+  bool submitted(Doc a, String sid) => d['subs']!.containsKey('${a['id']}__$sid');
+
+  List<Doc> get kbAll {
+    final m = <String, Doc>{for (final k in kb0) '${k['id']}__v${k['ver']}': k};
+    d['kb']!.forEach((k, v) => m[k] = v);
+    return m.values.toList();
+  }
+
+  List<Doc> get kbLive {
+    final t = now();
+    final best = <String, Doc>{};
+    for (final k in kbAll) {
+      if (asInt(k['pub']) <= t && (best[k['id']] == null || asInt(best[k['id']]!['ver']) < asInt(k['ver']))) best['${k['id']}'] = k;
+    }
+    return best.values.toList();
+  }
+
+  Doc? kbGet(String key) {
+    for (final k in kbAll) {
+      if ('${k['id']}__v${k['ver']}' == key) return k;
+    }
+    return null;
+  }
+
+  void audit(String who, String action, String target, String before, String after) =>
+      put('audit', uid('L'), {'at': now(), 'who': who, 'action': action, 'target': target, 'before': before, 'after': after});
+  void mail(String to, String subject) => put('mail', uid('M'), {'at': now(), 'to': to, 'subject': subject});
+
+  // ---------- 定期処理 ----------
+  void tick() {
+    if (!ready) return;
+    final t = now();
+    for (final a in notices.where((n) => n['type'] == 'assign')) {
+      final due = asInt(a['due']);
+      final rid = 'R_${a['id']}';
+      if (t >= due - 24 * hourMs && t < due && !d['notices']!.containsKey(rid)) {
+        final r = targets(asDoc(a['target'])).where((s) => !submitted(a, s.id)).map((s) => s.id).toList();
+        put('notices', rid, {'id': rid, 'type': 'remind', 'title': '【締切まで24時間】${a['title']}', 'body': '締切は${fmtDt(due)}です。まだ提出が確認できていません。', 'important': false, 'courseId': a['courseId'], 'recipients': r, 'createdAt': t, 'by': '定期処理'});
+      }
+    }
+    for (final e in d['acct']!.entries.toList()) {
+      final a = e.value;
+      if (a['deleteReq'] != null && a['deleted'] != true && t >= asInt(a['deleteReq']) + 3 * dayMs) {
+        final sid = e.key;
+        put('acct', sid, {'deleted': true, 'deletedAt': t});
+        for (final k in d['reads']!.keys.where((k) => k.endsWith('__$sid')).toList()) {
+          del('reads', k);
+        }
+        for (final c in d['consults']!.entries.where((c) => c.value['sid'] == sid).toList()) {
+          del('consults', c.key);
+        }
+        mail('$sid@st.sakura.example', 'アカウント削除完了のお知らせ');
+        audit('定期処理', 'アカウント削除', sid, '削除申請中', '削除済み');
+      }
+    }
+  }
+
+  // ---------- 学生 ----------
+  List<Doc> myNotices(String sid) => notices.where((n) => recips(n).contains(sid) || asList(n['renotify']).any((r) => asList(asDoc(r)['sids']).contains(sid))).toList();
+  List<Doc> myAssign(String sid) {
+    final l = notices.where((n) => n['type'] == 'assign' && targets(asDoc(n['target'])).any((s) => s.id == sid)).toList();
+    l.sort((a, b) => asInt(a['due']).compareTo(asInt(b['due'])));
+    return l;
+  }
+
+  void markRead(Doc n, String sid) {
+    if (!isRead(n, sid)) put('reads', '${n['id']}__$sid', {'at': now(), 'sid': sid, 'nid': n['id']});
+  }
+
+  void consent(String sid) => put('acct', sid, {...acct(sid), 'consentVer': termsVer, 'consentAt': now()});
+  void setNotif(String sid, bool granted) => put('acct', sid, {...acct(sid), 'notif': granted ? 'granted' : 'denied'});
+  void requestDelete(String sid) {
+    put('acct', sid, {...acct(sid), 'deleteReq': now()});
+    audit(sid, 'アカウント削除申請', '学生アカウント', '', '削除申請中');
+  }
+
+  int weekStart() {
+    final t = now();
+    final wd = jst(t).weekday - 1;
+    return parseDateKey(dateKey(t)) - wd * dayMs;
+  }
+
+  /// 指定曜日の授業が休講か・教室変更があるか
+  ({bool cancelled, String room, bool moved}) slotState(Course c, int day) {
+    final dk = dateKey(weekStart() + day * dayMs);
+    var x = false, room = c.room, mod = false;
+    for (final n in notices) {
+      if (n['courseId'] != c.id || n['date'] != dk) continue;
+      if (n['type'] == 'cancel') x = true;
+      if (n['type'] == 'room' && n['room'] != null) {
+        room = '${n['room']}';
+        mod = true;
+      }
+    }
+    return (cancelled: x, room: room, moved: mod);
+  }
+
+  int qrWin() => now() ~/ 60000;
+  String qrToken(String sid, int w) => 'UNI1.$sid.$w.${fnv('$sid:$w:gate-secret').toRadixString(36)}';
+  String verifyQr(String tok) {
+    final p = tok.trim().split('.');
+    if (p.length != 4 || p[0] != 'UNI1') return '✖ 認証NG：形式が正しくありません';
+    if (p[3] != fnv('${p[1]}:${p[2]}:gate-secret').toRadixString(36)) return '✖ 認証NG：署名が一致しません';
+    if (int.tryParse(p[2]) != qrWin()) return '✖ 認証NG：有効期限切れのQRです（撮影画像・古い画面の可能性）';
+    return '✔ 認証OK：${p[1]} ${stu(p[1])?.name ?? ''}';
+  }
+
+  // ---------- AI相談 ----------
+  List<MapEntry<String, Doc>> myConsults(String sid) {
+    final l = d['consults']!.entries.where((e) => e.value['sid'] == sid).toList();
+    l.sort((a, b) => asInt(b.value['createdAt']).compareTo(asInt(a.value['createdAt'])));
+    return l;
+  }
+
+  String redact(String q, String sid) {
+    var r = q.replaceAll(RegExp(r'S\d{2}[A-Z]\d{4}'), '［学籍番号］');
+    final s = stu(sid);
+    if (s != null) {
+      for (final part in [s.name, ...s.name.split(' ')]) {
+        if (part.length > 1) r = r.replaceAll(part, '［氏名］');
+      }
+    }
+    return r;
+  }
+
+  /// 質問を送り、AIの回答を会話に追加する。会話IDを返す。
+  /// [onThinking] で会話IDを、[onText] で表示中の回答文（1文字ずつ増える）を画面に渡す。
+  Future<String> ask(String sid, String? chatId, String q, {void Function(String id)? onThinking, void Function(String text)? onText}) async {
+    final id = (chatId != null && d['consults']!.containsKey(chatId)) ? chatId : uid('Q');
+    final c = d['consults']![id] ?? {'sid': sid, 'createdAt': now(), 'status': 'ai', 'msgs': <dynamic>[]};
+    final before = asList(c['msgs']).map(asDoc).toList();
+    final history = before.where((m) => m['role'] == 'u' || m['role'] == 'a').map((m) => {'role': '${m['role']}', 'text': m['role'] == 'u' ? redact('${m['text']}', sid) : '${m['text']}'}).toList();
+    String? prevKey;
+    for (final m in before.reversed) {
+      if (m['role'] == 'a' && asList(m['refs']).isNotEmpty) {
+        prevKey = '${asList(m['refs']).first}';
+        break;
+      }
+    }
+    put('consults', id, {...c, 'msgs': [...before, {'role': 'u', 'text': q, 'at': now()}]});
+    onThinking?.call(id);
+    final sw = Stopwatch()..start();
+    final safe = redact(q, sid);
+    final r = await ai.answer(safe, kbLive, history: history, prevKey: prevKey);
+    // 「入力中…」の間（考えている時間）
+    final think = 700 + (safe.length * 30 > 1100 ? 1100 : safe.length * 30);
+    final rest = think - sw.elapsedMilliseconds;
+    if (rest > 0) await Future<void>.delayed(Duration(milliseconds: rest));
+    final human = r.kind != 'chat' && (humanCheck.hasMatch(q) || ['履修', '学費', '奨学金'].contains(r.theme));
+    var text = r.answer;
+    if (r.engine == 'rule') {
+      text += human ? closingHuman : (r.found && r.kind != 'chat' ? closings[before.length % 3] : '');
+    } else if (human && !text.contains('窓口')) {
+      text += closingHuman;
+    }
+    final firstMs = sw.elapsedMilliseconds;
+    // 1文字ずつ表示する
+    for (var i = 1; i <= text.length; i += 2) {
+      onText?.call(text.substring(0, i));
+      await Future<void>.delayed(const Duration(milliseconds: 24));
+    }
+    onText?.call(text);
+    final cur = d['consults']![id]!;
+    put('consults', id, {
+      ...cur,
+      'theme': cur['theme'] ?? r.theme,
+      'sent': safe,
+      'msgs': [
+        ...asList(cur['msgs']),
+        {'role': 'a', 'text': text, 'refs': r.refs, 'found': r.found, 'human': human, 'kind': r.kind, 'sugg': r.sugg, 'ms': firstMs, 'engine': r.engine, 'at': now()}
+      ]
+    });
+    return id;
+  }
+
+  void setHelpful(String id, int index, bool ok) {
+    final c = d['consults']![id];
+    if (c == null) return;
+    final msgs = asList(c['msgs']).map(asDoc).toList();
+    if (index < msgs.length) msgs[index] = {...msgs[index], 'helpful': ok};
+    put('consults', id, {...c, 'msgs': msgs, 'resolved': ok});
+  }
+
+  /// 根拠が見つからなかった質問（FAQ追加の候補）
+  List<String> unansweredQuestions() {
+    final out = <String>[];
+    for (final c in d['consults']!.values) {
+      final msgs = asList(c['msgs']).map(asDoc).toList();
+      for (var i = 0; i < msgs.length; i++) {
+        final m = msgs[i];
+        if (m['role'] == 'a' && m['found'] != true && m['kind'] != 'chat') {
+          for (var j = i - 1; j >= 0; j--) {
+            if (msgs[j]['role'] == 'u') {
+              out.add('${msgs[j]['text']}');
+              break;
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  String deptFor(String? theme) => ['履修', '授業', '試験', '証明書'].contains(theme) ? '教務課' : '学生課';
+  String handoff(String id) {
+    final c = d['consults']![id]!;
+    final dept = deptFor(c['theme'] as String?);
+    final ticket = 'U-${1000 + fnv(id) % 9000}';
+    put('consults', id, {
+      ...c,
+      'status': 'handoff',
+      'dept': dept,
+      'ticket': ticket,
+      'handoffAt': now(),
+      'msgs': [...asList(c['msgs']), {'role': 'sys', 'text': '$deptに会話の履歴を引き継ぎました（受付番号 $ticket）', 'at': now()}]
+    });
+    return ticket;
+  }
+
+  List<int> slots() {
+    final out = <int>[];
+    final t0 = parseDateKey(dateKey(now()));
+    for (var i = 1; out.length < 15 && i < 10; i++) {
+      final day = t0 + i * dayMs;
+      final w = jst(day).weekday;
+      if (w >= 6) continue;
+      for (final h in [10, 11, 13, 14, 15]) {
+        out.add(day + h * hourMs);
+      }
+    }
+    return out;
+  }
+
+  bool slotTaken(String dept, int t, String cid) {
+    final r = d['resv']!['${dept}_$t'];
+    return r != null && r['cid'] != cid;
+  }
+
+  void reserve(String cid, int t) {
+    final c = d['consults']![cid]!;
+    if (c['resv'] != null) del('resv', '${c['dept']}_${c['resv']}');
+    put('resv', '${c['dept']}_$t', {'cid': cid});
+    put('consults', cid, {...c, 'resv': t});
+  }
+
+  // ---------- 管理Web ----------
+  List<Staff> get staffList => staff0.map((s) {
+        final o = d['staff']![s.email];
+        return o == null ? s : s.copyWith(role: o['role'] as String?, mfa: o['mfa'] as bool?);
+      }).toList();
+  Staff? staffBy(String? email) {
+    for (final s in staffList) {
+      if (s.email == email) return s;
+    }
+    return null;
+  }
+
+  String lockKey(String email) => email.replaceAll(RegExp(r'[@.]'), '_');
+  String mfaCode(String email, [int off = 0]) => (fnv('$email:${now() ~/ 30000 + off}') % 1000000).toString().padLeft(6, '0');
+  bool mfaOk(String email, String code) => code.trim() == mfaCode(email) || code.trim() == mfaCode(email, -1);
+
+  /// ログインの1段目。成功なら null、失敗なら表示するメッセージ。
+  String? passwordLogin(String email, String pw) {
+    final lk = lockKey(email);
+    final l = d['lock']![lk] ?? {'fails': 0};
+    final until = asInt(l['until']);
+    if (until > now()) return 'アカウントはロックされています。${fmtHm(until)}以降に再度お試しください（模擬時刻）';
+    final s = staffBy(email);
+    if (s == null || pw != staffPassword) {
+      if (s == null) return 'メールアドレスまたはパスワードが違います';
+      final f = (until != 0 && until <= now() ? 0 : asInt(l['fails'])) + 1;
+      if (f >= 5) {
+        put('lock', lk, {'fails': f, 'until': now() + 30 * minMs});
+        audit('システム', 'アカウントロック', email, '', '30分（$f回失敗）');
+        return 'パスワードを5回続けて誤ったため、30分間ロックしました';
+      }
+      put('lock', lk, {'fails': f});
+      return 'メールアドレスまたはパスワードが違います（$f回目）';
+    }
+    del('lock', lk);
+    return null;
+  }
+
+  void setupMfa(String email) {
+    put('staff', email, {...asDoc(d['staff']![email]), 'mfa': true});
+    audit(email, '多要素認証の設定', email, '未設定', '設定済み');
+  }
+
+  List<MapEntry<String, Doc>> inbox(Staff m, {bool openOnly = false}) {
+    final l = d['consults']!.entries.where((e) => e.value['status'] != 'ai' && (e.value['dept'] == m.dept || m.role == 'システム管理者') && (!openOnly || e.value['status'] == 'handoff')).toList();
+    l.sort((a, b) {
+      final sa = a.value['status'] == 'handoff' ? 0 : 1, sb = b.value['status'] == 'handoff' ? 0 : 1;
+      if (sa != sb) return sa - sb;
+      return asInt(a.value['handoffAt']).compareTo(asInt(b.value['handoffAt']));
+    });
+    return l;
+  }
+
+  void reply(Staff m, String id, String text) {
+    final c = d['consults']![id]!;
+    final msgs = asList(c['msgs']);
+    put('consults', id, {...c, 'status': 'answered', 'answeredAt': now(), 'msgs': [...msgs, {'role': 's', 'dept': c['dept'], 'text': text, 'at': now(), 'by': m.name}]});
+    final nid = 'RP_${id}_${msgs.length}';
+    put('notices', nid, {'id': nid, 'type': 'reply', 'consultId': id, 'title': '${c['dept']}から相談の回答があります（${c['ticket']}）', 'body': text, 'important': false, 'recipients': [c['sid']], 'createdAt': now(), 'by': c['dept']});
+    audit(m.name, '相談に回答', '${c['ticket']}', '未対応', '回答済み');
+  }
+
+  String sendNotice(Staff m, Doc draft) {
+    final id = uid('N');
+    put('notices', id, {...draft, 'id': id, 'createdAt': now(), 'pushedAt': now() + 1500, 'by': m.dept, 'byEmail': m.email});
+    audit(m.name, '配信', '${draft['title']}', '', '${typeLabel[draft['type']]}・${asList(draft['recipients']).length}人');
+    return id;
+  }
+
+  int renotify(Staff m, Doc n) {
+    final un = recips(n).where((s) => !isRead(n, s)).toList();
+    final base = d['notices']![n['id']] ?? n;
+    put('notices', '${n['id']}', {...base, 'renotify': [...asList(n['renotify']), {'at': now(), 'sids': un}]});
+    audit(m.name, '再通知', '${n['title']}', '', '未読${un.length}人');
+    return un.length;
+  }
+
+  void kbSave(Staff m, String? fromKey, Doc fields) {
+    final old = fromKey == null ? null : kbGet(fromKey);
+    final id = old != null ? '${old['id']}' : 'K${(13 + d['kb']!.length).toString().padLeft(2, '0')}';
+    final ver = old == null ? 1 : kbAll.where((k) => k['id'] == id).map((k) => asInt(k['ver'])).reduce((a, b) => a > b ? a : b) + 1;
+    put('kb', '${id}__v$ver', {...fields, 'id': id, 'ver': ver, 'by': m.name});
+    audit(m.name, old == null ? '規程・FAQの登録' : '規程・FAQの改訂', '$id 第$ver版', old == null ? '' : '${old['body']}', '${fields['body']}');
+  }
+
+  CsvCheck checkCsv(String txt) {
+    final lines = txt.trim().split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty).toList();
+    final errors = <String>[];
+    final rows = <Student>[];
+    if (lines.isEmpty) return CsvCheck(['CSVが空です'], [], [], [], []);
+    if (lines.first.split(',').map((s) => s.trim()).join(',') != '学籍番号,氏名,学部,学年,履修科目') errors.add('1行目の見出しが「学籍番号,氏名,学部,学年,履修科目」と一致しません');
+    final seen = <String>{};
+    for (var i = 1; i < lines.length; i++) {
+      final c = lines[i].split(',').map((s) => s.trim()).toList();
+      final n = i + 1;
+      if (c.length != 5) {
+        errors.add('$n行目：列の数が5ではありません');
+        continue;
+      }
+      if (!RegExp(r'^S\d{2}[EJI]\d{4}$').hasMatch(c[0])) errors.add('$n行目：学籍番号「${c[0]}」の形式が正しくありません（例：S26E2001）');
+      if (!seen.add(c[0])) errors.add('$n行目：学籍番号「${c[0]}」が重複しています');
+      if (c[1].isEmpty) errors.add('$n行目：氏名が空です');
+      if (!faculties.contains(c[2])) errors.add('$n行目：学部「${c[2]}」は登録されていません');
+      if (!RegExp(r'^[1-4]$').hasMatch(c[3])) errors.add('$n行目：学年は1〜4で入力してください');
+      final enr = c[4].split(';').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      for (final e in enr) {
+        if (courseById(e) == null) errors.add('$n行目：科目コード「$e」は登録されていません');
+      }
+      rows.add(Student(c[0], c[1], c[2], int.tryParse(c[3]) ?? 0, enr));
+    }
+    final add = <Student>[], del = <Student>[];
+    final chg = <List<Student>>[];
+    if (errors.isEmpty) {
+      final cur = roster;
+      for (final r in rows) {
+        final o = cur.where((s) => s.id == r.id).firstOrNull;
+        if (o == null) {
+          add.add(r);
+          continue;
+        }
+        final oe = o.enr ?? courses.where((c) => isEnrolled(o, c)).map((c) => c.id).toList();
+        if (o.name != r.name || o.fac != r.fac || o.year != r.year || oe.join() != r.enr!.join()) chg.add([Student(o.id, o.name, o.fac, o.year, oe), r]);
+      }
+      for (final o in cur.where((s) => s.enr != null)) {
+        if (!rows.any((r) => r.id == o.id)) del.add(o);
+      }
+    }
+    return CsvCheck(errors, rows, add, chg, del);
+  }
+
+  void applyCsv(Staff m, CsvCheck r) {
+    final keep = roster.where((s) => s.enr == null && !r.rows.any((x) => x.id == s.id));
+    final before = roster.length;
+    put('meta', 'roster', {'list': [...r.rows, ...keep].map((s) => s.toJson()).toList(), 'at': now()});
+    audit(m.name, '学務CSV取り込み', '学生・履修', '$before人', '追加${r.add.length}・変更${r.chg.length}・削除${r.del.length}');
+    for (final c in r.chg) {
+      audit(m.name, '学生データ変更', c[1].id, '${c[0].fac}${c[0].year}年 ${c[0].enr!.join(';')}', '${c[1].fac}${c[1].year}年 ${c[1].enr!.join(';')}');
+    }
+  }
+
+  void changeRole(Staff m, String email, String role) {
+    final s = staffBy(email)!;
+    if (s.role == role) return;
+    put('staff', email, {...asDoc(d['staff']![email]), 'role': role});
+    audit(m.name, '権限変更', email, s.role, role);
+  }
+
+  void unlock(Staff m, String email) {
+    del('lock', lockKey(email));
+    audit(m.name, 'ロック解除', email, 'ロック中', '解除');
+  }
+
+  // ---------- シナリオ操作パネル ----------
+  int lmsAssign(String courseId, String title, int hours) {
+    final c = courseById(courseId)!;
+    final lmsAt = now(), imp = lmsAt + (2 + fnv(title) % 9) * minMs;
+    final id = uid('A');
+    put('notices', id, {'id': id, 'type': 'assign', 'courseId': courseId, 'title': '${c.name} $title', 'body': '${c.lms}で新しい課題が登録されました。', 'src': c.lms, 'due': lmsAt + hours * hourMs, 'lmsAt': lmsAt, 'importedAt': imp, 'target': {'course': courseId}, 'createdAt': imp, 'by': 'LMS連携'});
+    final mins = (imp - lmsAt) ~/ minMs;
+    audit('LMS連携', '課題の取り込み', '${c.name} $title', '', '登録から$mins分で取り込み');
+    return mins;
+  }
+
+  String lmsSubmit(String aid, String sid) {
+    final a = notice(aid);
+    if (a == null) return '課題が見つかりません';
+    if (!targets(asDoc(a['target'])).any((s) => s.id == sid)) return 'この学生は対象科目を履修していません';
+    put('subs', '${aid}__$sid', {'at': now()});
+    return '提出を記録しました';
+  }
+
+  int simulateReads(String nid, double p) {
+    final n = notice(nid);
+    if (n == null) return 0;
+    var k = 0;
+    for (final sid in recips(n)) {
+      if (testStudents.any((t) => t.id == sid) || isRead(n, sid)) continue;
+      if (fnv('$sid$nid$p') % 100 < p * 100) {
+        put('reads', '${nid}__$sid', {'at': now(), 'sid': sid, 'nid': nid});
+        k++;
+      }
+    }
+    return k;
+  }
+
+  void reviseTerms(String note) {
+    final m = sim ?? {'base': baseTime, 'adv': 0, 'resetAt': loadAt, 'scenario': '標準'};
+    put('meta', 'sim', {...m, 'terms': termsVer + 1, 'termsNote': note});
+    audit('クレオ', '利用規約の改訂', '利用規約', '第$termsVer版', '第${termsVer + 1}版');
+  }
+
+  Future<void> reset(Scenario sc) async {
+    final keep = ['fb'];
+    for (final c in cols) {
+      if (!keep.contains(c)) d[c] = <String, Doc>{};
+    }
+    await backend.clearExcept(keep);
+    put('meta', 'sim', {'base': baseTime, 'adv': sc.adv, 'resetAt': DateTime.now().millisecondsSinceEpoch, 'scenario': sc.name, 'terms': sc.terms, 'termsNote': sc.terms > 1 ? '窓口予約の情報を相談対応に利用する旨を追加しました。' : ''});
+  }
+
+  void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});
+}

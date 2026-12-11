@@ -1,0 +1,722 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../data/master.dart';
+import '../data/store.dart';
+import '../env.dart';
+import 'common.dart';
+
+/// 教務・学生課向け管理Webアプリ（REQ-UNI-012〜021）
+class AdminApp extends StatefulWidget {
+  const AdminApp({super.key});
+  @override
+  State<AdminApp> createState() => _AdminAppState();
+}
+
+class _AdminAppState extends State<AdminApp> {
+  String? email;
+  String step = 'login'; // login / mfa / setup / in
+  String scr = 'dash';
+  String? err;
+  final eCtl = TextEditingController(), pCtl = TextEditingController(), codeCtl = TextEditingController();
+  List<String> lastInbox = [];
+
+  Staff? get me => st.staffBy(email);
+  bool can(String k) => me != null && (rolePerms[me!.role] ?? const []).contains(k);
+
+  void _id(String id) => WidgetsBinding.instance.addPostFrameCallback((_) => currentScreenId.value = id);
+
+  @override
+  Widget build(BuildContext context) {
+    return StoreBuilder(builder: (context) {
+      if (!st.ready) return const Center(child: CircularProgressIndicator());
+      if (me == null || step != 'in') return _loginPage();
+      _notifyHandoff();
+      _id('ADM-${scr.toUpperCase()}');
+      final wide = MediaQuery.sizeOf(context).width >= 860;
+      final menu = [
+        for (final s in adminScreens)
+          ListTile(
+            dense: true,
+            selected: scr == s[0],
+            leading: Icon(can(s[0]) ? Icons.chevron_right : Icons.lock_outline, size: 18),
+            title: Text(s[1]),
+            trailing: s[0] == 'inbox' && can('inbox') && st.inbox(me!, openOnly: true).isNotEmpty ? Tag('${st.inbox(me!, openOnly: true).length}', color: alert) : null,
+            onTap: () {
+              setState(() => scr = s[0]);
+              if (!wide) Navigator.of(context).maybePop();
+            },
+          ),
+      ];
+      final who = ListTile(
+        title: Text(me!.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Text('${me!.role}・${me!.dept}'),
+        trailing: TextButton(onPressed: _logout, child: const Text('ログアウト')),
+      );
+      final body = can(scr) ? _screen() : _denied();
+      if (wide) {
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 240, child: ListView(children: [who, const Divider(), ...menu])),
+          const VerticalDivider(width: 1),
+          Expanded(child: body),
+        ]);
+      }
+      return Scaffold(
+        appBar: AppBar(title: Text(adminScreens.firstWhere((s) => s[0] == scr)[1])),
+        drawer: Drawer(child: ListView(children: [who, const Divider(), ...menu])),
+        body: body,
+      );
+    });
+  }
+
+  /// 相談が引き継がれたら担当部署の職員に知らせる（REQ-UNI-018-AC01）
+  void _notifyHandoff() {
+    if (!can('inbox')) return;
+    final ids = st.inbox(me!, openOnly: true).map((e) => e.key).toList();
+    final nw = ids.where((i) => !lastInbox.contains(i)).length;
+    if (lastInbox.isNotEmpty || ids.isEmpty) {
+      if (nw > 0) WidgetsBinding.instance.addPostFrameCallback((_) => toast(context, '新しい相談が引き継がれました（$nw件）：${me!.dept}'));
+    }
+    lastInbox = ids.isEmpty ? ['-'] : ids;
+  }
+
+  void _logout() => setState(() {
+        email = null;
+        step = 'login';
+        err = null;
+        codeCtl.clear();
+        pCtl.clear();
+      });
+
+  // ---------- ログイン・多要素認証（REQ-UNI-012） ----------
+  Widget _loginPage() {
+    _id('ADM-LOGIN');
+    Widget form;
+    if (step == 'mfa' || step == 'setup') {
+      form = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (step == 'setup') ...[
+          const Text('多要素認証が未設定です。設定が完了するまで業務画面は利用できません。', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          const Muted('認証アプリで次のキーを登録し、表示された確認コードを入力してください。'),
+          SelectableText('MOCK-${fnv(email!).toRadixString(36).toUpperCase()}', style: const TextStyle(fontSize: 18, letterSpacing: 2)),
+        ] else
+          const Text('認証アプリに表示された6桁の確認コードを入力してください。'),
+        const SizedBox(height: 10),
+        TextField(controller: codeCtl, keyboardType: TextInputType.number, maxLength: 6, decoration: InputDecoration(labelText: '確認コード', errorText: err)),
+        FilledButton(
+          onPressed: () {
+            if (!st.mfaOk(email!, codeCtl.text)) {
+              setState(() => err = '確認コードが違います');
+              return;
+            }
+            if (step == 'setup') st.setupMfa(email!);
+            st.audit(me!.name, 'ログイン', '管理Web', '', '');
+            setState(() {
+              step = 'in';
+              err = null;
+              scr = 'dash';
+              codeCtl.clear();
+            });
+          },
+          child: Text(step == 'setup' ? '設定して進む' : 'ログイン'),
+        ),
+        TextButton(onPressed: _logout, child: const Text('やり直す')),
+      ]);
+    } else {
+      form = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(controller: eCtl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'メールアドレス')),
+        const SizedBox(height: 10),
+        TextField(controller: pCtl, obscureText: true, decoration: InputDecoration(labelText: 'パスワード', errorText: err, errorMaxLines: 3)),
+        const SizedBox(height: 10),
+        FilledButton(
+          onPressed: () {
+            final e = eCtl.text.trim().toLowerCase();
+            if (e.isEmpty || pCtl.text.isEmpty) {
+              setState(() => err = 'メールアドレスとパスワードを入力してください');
+              return;
+            }
+            final m = st.passwordLogin(e, pCtl.text);
+            if (m != null) {
+              setState(() => err = m);
+              return;
+            }
+            setState(() {
+              email = e;
+              step = st.staffBy(e)!.mfa ? 'mfa' : 'setup';
+              err = null;
+            });
+          },
+          child: const Text('次へ'),
+        ),
+      ]);
+    }
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text('管理Webアプリ', style: Theme.of(context).textTheme.headlineSmall),
+                  const Muted('$univName 教務・学生課'),
+                  const SizedBox(height: 16),
+                  form,
+                ]),
+              ),
+            ),
+            if (Env.isMock) const Muted('テスト用：kyomu@ / gakusei@ / kyoin@ / admin@sakura.example、パスワード $staffPassword。確認コードはシナリオ操作パネルの「認証アプリ（模擬）」に表示されます。'),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _denied() => ListView(padding: const EdgeInsets.all(20), children: [
+        Card(
+          shape: RoundedRectangleBorder(side: const BorderSide(color: alert), borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('権限がありません', style: Theme.of(context).textTheme.titleLarge),
+              Text('「${adminScreens.firstWhere((s) => s[0] == scr)[1]}」は ${me!.role} のロールでは表示できません。'),
+              const Muted('必要な場合はシステム管理者に権限の変更を依頼してください。'),
+            ]),
+          ),
+        ),
+      ]);
+
+  Widget _screen() {
+    switch (scr) {
+      case 'send':
+        return _send();
+      case 'reads':
+        return _reads();
+      case 'inbox':
+        return _inbox();
+      case 'kb':
+        return _kb();
+      case 'analytics':
+        return _analytics();
+      case 'csv':
+        return _csv();
+      case 'audit':
+        return _audit();
+      case 'users':
+        return _users();
+      default:
+        return _dash();
+    }
+  }
+
+  Widget _pageList(String title, List<Widget> children) => ListView(padding: const EdgeInsets.all(20), children: [
+        Text(title, style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        ...children,
+      ]);
+
+  Widget _kpi(String label, String value, String sub) => SizedBox(
+        width: 220,
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Muted(label), Text(value, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w600)), Muted(sub)]),
+          ),
+        ),
+      );
+
+  // ---------- ダッシュボード ----------
+  Widget _dash() {
+    final imp = st.notices.where((n) => n['important'] == true).toList();
+    final rr = imp.isEmpty ? 0.0 : imp.map(st.readRate).reduce((a, b) => a + b) / imp.length;
+    final cs = st.col('consults').values.toList();
+    final self = cs.isEmpty ? 0.0 : cs.where((c) => c['status'] == 'ai').length / cs.length;
+    final sent = st.notices.where((n) => ['notice', 'cancel', 'room'].contains(n['type'])).toList();
+    final wk = sent.where((n) => asInt(n['createdAt']) > st.now() - 7 * dayMs).length;
+    return _pageList('ダッシュボード', [
+      Wrap(spacing: 10, children: [
+        _kpi('重要連絡の既読率', '${(rr * 100).round()}%', '目標 80%以上'),
+        _kpi('未対応の相談', '${me!.role == '教員' ? '-' : st.inbox(me!, openOnly: true).length}件', '担当部署あて'),
+        _kpi('AI相談の自己解決率', cs.isEmpty ? '—' : '${(self * 100).round()}%', '目標 70%以上・${cs.length}件中'),
+        _kpi('今週の配信', '$wk件', '休講・教室変更・お知らせ'),
+      ]),
+      const SizedBox(height: 12),
+      const Text('最近の配信', style: TextStyle(fontWeight: FontWeight.bold)),
+      ...sent.take(8).map((n) => Card(
+            child: ListTile(
+              title: Text('${n['title']}'),
+              subtitle: Text('${fmtDt(asInt(n['createdAt']))}・${typeLabel[n['type']]}${n['important'] == true ? '・重要' : ''}・対象${st.recips(n).length}人'),
+              trailing: Text('${(st.readRate(n) * 100).round()}%', style: const TextStyle(fontSize: 18)),
+            ),
+          )),
+    ]);
+  }
+
+  // ---------- 配信（REQ-UNI-015） ----------
+  String sType = 'notice', sImp = '0', sFac = '', sYear = '', sCourse = '';
+  final sDate = TextEditingController(), sRoom = TextEditingController(), sTitle = TextEditingController(), sBody = TextEditingController();
+  String? sErr;
+  Widget _send() {
+    final teacher = me!.role == '教員';
+    final crs = teacher ? courses.where((c) => me!.courses.contains(c.id)).toList() : courses;
+    if (teacher && sCourse.isEmpty && crs.isNotEmpty) sCourse = crs.first.id;
+    if (sDate.text.isEmpty) sDate.text = dateKey(st.now());
+    Widget f(Widget w) => SizedBox(width: 260, child: Padding(padding: const EdgeInsets.only(bottom: 12), child: w));
+    return _pageList('連絡の配信', [
+      Wrap(spacing: 12, children: [
+        f(Pick<String>(label: '種別', value: sType, items: const {'notice': 'お知らせ', 'cancel': '休講', 'room': '教室変更'}, onChanged: (v) => setState(() => sType = v))),
+        f(Pick<String>(label: '重要度', value: sImp, items: const {'0': '通常', '1': '重要（既読確認を求める）'}, onChanged: (v) => setState(() => sImp = v))),
+        f(Pick<String>(label: '学部', value: sFac, enabled: !teacher, items: {'': '全学部', for (final x in faculties) x: x}, onChanged: (v) => setState(() => sFac = v))),
+        f(Pick<String>(label: '学年', value: sYear, enabled: !teacher, items: const {'': '全学年', '1': '1年', '2': '2年', '3': '3年', '4': '4年'}, onChanged: (v) => setState(() => sYear = v))),
+        f(Pick<String>(label: teacher ? '履修科目（担当授業のみ）' : '履修科目', value: sCourse, items: {if (!teacher) '': '指定しない', for (final c in crs) c.id: '${c.id} ${c.name}（${dayNames[c.day]}${c.period}）'}, onChanged: (v) => setState(() => sCourse = v))),
+        f(TextField(controller: sDate, decoration: const InputDecoration(labelText: '対象日（休講・教室変更）YYYY-MM-DD'))),
+        f(TextField(controller: sRoom, decoration: const InputDecoration(labelText: '変更後の教室（教室変更）'))),
+      ]),
+      Align(alignment: Alignment.centerLeft, child: OutlinedButton(onPressed: _template, child: const Text('種別・科目・日付から定型文を入れる'))),
+      const SizedBox(height: 12),
+      TextField(controller: sTitle, decoration: const InputDecoration(labelText: '件名（40文字以内）')),
+      const SizedBox(height: 12),
+      TextField(controller: sBody, maxLines: 4, decoration: InputDecoration(labelText: '本文', errorText: sErr)),
+      const SizedBox(height: 12),
+      Align(alignment: Alignment.centerLeft, child: FilledButton(onPressed: _sendCheck, child: const Text('対象人数を確認する'))),
+    ]);
+  }
+
+  void _template() {
+    final c = courseById(sCourse);
+    if (sType == 'notice') {
+      if (sTitle.text.isEmpty) sTitle.text = '【お知らせ】';
+      return;
+    }
+    if (c == null) {
+      toast(context, '先に履修科目を選んでください');
+      return;
+    }
+    final dt = sDate.text.trim();
+    final day = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(dt) ? '${int.parse(dt.substring(5, 7))}月${int.parse(dt.substring(8, 10))}日' : '';
+    final per = '${c.period}限';
+    if (sType == 'cancel') {
+      sTitle.text = '【休講】${c.name}（$day$per）';
+      sBody.text = '$day$perの「${c.name}」（${c.teacher}）は、担当教員の都合により休講とします。補講日は決まり次第お知らせします。';
+    } else {
+      final room = sRoom.text.trim().isEmpty ? '（変更後の教室）' : sRoom.text.trim();
+      sTitle.text = '【教室変更】${c.name}（$day$per）';
+      sBody.text = '$day$perの「${c.name}」の教室を、${c.room}から$roomに変更します。お間違えのないようご注意ください。';
+    }
+    setState(() {});
+  }
+
+  Future<void> _sendCheck() async {
+    final title = sTitle.text.trim(), body = sBody.text.trim(), date = sDate.text.trim(), room = sRoom.text.trim();
+    String? e;
+    if (title.isEmpty) {
+      e = '件名を入力してください';
+    } else if (title.length > 40) {
+      e = '件名は40文字以内で入力してください';
+    } else if (body.isEmpty) {
+      e = '本文を入力してください';
+    } else if (sType != 'notice' && sCourse.isEmpty) {
+      e = '休講・教室変更は履修科目を選んでください';
+    } else if (sType != 'notice' && !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+      e = '対象日を YYYY-MM-DD の形で入力してください';
+    } else if (sType == 'room' && room.isEmpty) {
+      e = '変更後の教室を入力してください';
+    }
+    final tg = me!.role == '教員' ? {'course': sCourse} : {'fac': sFac, 'year': sYear, 'course': sCourse};
+    final r = st.targets(tg);
+    if (e == null && r.isEmpty) e = '対象の学生が0人です。条件を見直してください';
+    setState(() => sErr = e);
+    if (e != null) return;
+    final ok = await confirm(context, '配信内容の確認', '$title（${typeLabel[sType]}${sImp == '1' ? '・重要' : ''}）\n対象：${[if (sFac.isNotEmpty) sFac, if (sYear.isNotEmpty) '$sYear年', if (sCourse.isNotEmpty) courseById(sCourse)!.name].join('・').ifEmpty('全学生')}\n\n${r.length}人に配信します。配信すると取り消せません。対象人数はこの時点で確定します。', ok: '配信する');
+    if (!ok) return;
+    st.sendNotice(me!, {
+      'type': sType,
+      'title': title,
+      'body': body,
+      'important': sImp == '1',
+      'target': tg,
+      'courseId': sCourse.isEmpty ? null : sCourse,
+      'date': sType == 'notice' ? null : date,
+      'room': sType == 'room' ? room : null,
+      'recipients': r.map((s) => s.id).toList(),
+    });
+    sTitle.clear();
+    sBody.clear();
+    sRoom.clear();
+    if (!mounted) return;
+    toast(context, '${r.length}人に配信しました');
+    setState(() => scr = can('reads') ? 'reads' : 'dash');
+  }
+
+  // ---------- 既読管理（REQ-UNI-016） ----------
+  String? sel;
+  Widget _reads() {
+    final ns = st.notices.where((n) => ['notice', 'cancel', 'room'].contains(n['type']) && (me!.role != '教員' || n['byEmail'] == me!.email)).toList();
+    if (ns.isEmpty) return _pageList('既読管理', [const Muted('配信した連絡がありません。')]);
+    final n = ns.firstWhere((x) => x['id'] == sel, orElse: () => ns.first);
+    final r = st.recips(n), un = r.where((s) => !st.isRead(n, s)).toList();
+    final rd = r.length - un.length;
+    return _pageList('既読管理', [
+      Pick<String>(label: '連絡を選ぶ', value: '${n['id']}', items: {for (final x in ns) '${x['id']}': '${fmtDt(asInt(x['createdAt']))} ${x['important'] == true ? '【重要】' : ''}${x['title']}'}, onChanged: (v) => setState(() => sel = v)),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${n['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            Row(children: [
+              Text('${r.isEmpty ? 0 : (rd / r.length * 100).round()}%', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w600)),
+              const SizedBox(width: 12),
+              Expanded(child: LinearProgressIndicator(value: r.isEmpty ? 0 : rd / r.length, minHeight: 10)),
+            ]),
+            Muted('既読 $rd人 / 対象 ${r.length}人・未読 ${un.length}人'),
+            if (n['pushedAt'] != null) Muted('プッシュ送信：登録から${((asInt(n['pushedAt']) - asInt(n['createdAt'])) / 1000).round()}秒で配信基盤へ'),
+            if (asList(n['renotify']).isNotEmpty) Muted('再通知の履歴：${asList(n['renotify']).map((x) => '${fmtDt(asInt(asDoc(x)['at']))} ${asList(asDoc(x)['sids']).length}人').join('、')}'),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, children: [
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: alert),
+                onPressed: un.isEmpty
+                    ? null
+                    : () {
+                        final k = st.renotify(me!, n);
+                        toast(context, '未読の$k人にだけ再通知しました');
+                      },
+                child: Text('未読の${un.length}人に再通知'),
+              ),
+              OutlinedButton(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: '学籍番号,氏名\n${un.map((id) => '$id,${st.stu(id)?.name ?? ''}').join('\n')}'));
+                  st.audit(me!.name, '出力（未読者CSV）', '${n['title']}', '', '${un.length}件');
+                  if (mounted) toast(context, '未読者CSVをコピーしました');
+                },
+                child: const Text('未読者CSVをコピー'),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+      Text('未読者（${un.length}人）', style: const TextStyle(fontWeight: FontWeight.bold)),
+      ...un.take(40).map((id) {
+        final s = st.stu(id);
+        return ListTile(dense: true, title: Text('$id　${s?.name ?? ''}'), subtitle: Text('${s?.fac ?? ''} ${s?.year ?? ''}年'));
+      }),
+      if (un.length > 40) Muted('ほか${un.length - 40}人'),
+    ]);
+  }
+
+  // ---------- 相談の有人対応（REQ-UNI-018） ----------
+  String? inboxSel;
+  final replyCtl = TextEditingController();
+  Widget _inbox() {
+    final all = st.inbox(me!);
+    final cur = all.where((e) => e.key == inboxSel).firstOrNull ?? all.firstOrNull;
+    Widget list = Column(
+        children: all.isEmpty
+            ? [const Muted('引き継がれた相談はありません。')]
+            : all.map((e) {
+                final c = e.value;
+                final el = (c['answeredAt'] != null ? asInt(c['answeredAt']) : st.now()) - asInt(c['handoffAt']);
+                final open = c['status'] == 'handoff';
+                final first = asList(c['msgs']).isEmpty ? '' : '${asDoc(asList(c['msgs']).first)['text']}';
+                return Card(
+                  shape: cur?.key == e.key ? RoundedRectangleBorder(side: BorderSide(color: Theme.of(context).colorScheme.primary), borderRadius: BorderRadius.circular(12)) : null,
+                  child: ListTile(
+                    onTap: () => setState(() => inboxSel = e.key),
+                    title: Row(children: [Text('${c['ticket']} '), open ? Tag('未対応 ${dur(el)}', color: el > 2 * hourMs ? alert : caution) : const Tag('回答済み')]),
+                    subtitle: Text('$first\n${c['theme'] ?? ''}・${c['resv'] != null ? '来訪予約 ${fmtDt(asInt(c['resv']))}' : '予約なし'}'),
+                  ),
+                );
+              }).toList());
+    Widget detail = const SizedBox();
+    if (cur != null) {
+      final c = cur.value;
+      final s = st.stu('${c['sid']}');
+      detail = Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${c['ticket']}　${s?.name ?? '(削除済み)'}　${c['sid']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            Muted('${s?.fac ?? ''} ${s?.year ?? ''}年・引き継ぎ ${fmtDt(asInt(c['handoffAt']))}'),
+            const Divider(),
+            for (final m0 in asList(c['msgs']))
+              Builder(builder: (_) {
+                final m = asDoc(m0);
+                final who = {'u': '学生', 'a': 'AI', 's': '${m['dept']}', 'sys': ''}[m['role']] ?? '';
+                final refs = asList(m['refs']).map((k) => st.kbGet('$k')?['rule'] ?? '').where((x) => '$x'.isNotEmpty).join('、');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text('${who.isEmpty ? '' : '$who：'}${m['text']}${m['role'] == 'a' ? '\n（根拠：${refs.isEmpty ? 'なし' : refs}${m['human'] == true ? '・有人確認' : ''}）' : ''}'),
+                );
+              }),
+            const SizedBox(height: 8),
+            TextField(controller: replyCtl, maxLines: 3, decoration: const InputDecoration(labelText: '回答')),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: () {
+                if (replyCtl.text.trim().isEmpty) {
+                  toast(context, '回答を入力してください');
+                  return;
+                }
+                st.reply(me!, cur.key, replyCtl.text.trim());
+                replyCtl.clear();
+                toast(context, '回答を送りました');
+              },
+              child: const Text('回答を送る'),
+            ),
+            const SizedBox(height: 6),
+            Muted('AIに送信した内容（個人情報除去後）：${c['sent'] ?? ''}'),
+          ]),
+        ),
+      );
+    }
+    final wide = MediaQuery.sizeOf(context).width >= 1100;
+    return _pageList('相談の有人対応（${me!.dept}）', [
+      if (wide) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: list), const SizedBox(width: 12), Expanded(flex: 2, child: detail)]) else ...[list, detail],
+    ]);
+  }
+
+  // ---------- ナレッジ管理（REQ-UNI-017） ----------
+  String? kbEdit;
+  String kCat = '学生生活', kDept = '学生課';
+  final kTitle = TextEditingController(), kRule = TextEditingController(), kBody = TextEditingController(), kKw = TextEditingController(), kPub = TextEditingController();
+  String? kErr;
+  void _openKb(String key) {
+    final k = key == 'new' ? null : st.kbGet(key);
+    setState(() {
+      kbEdit = key;
+      kCat = '${k?['cat'] ?? '学生生活'}';
+      kDept = '${k?['dept'] ?? '学生課'}';
+      kTitle.text = '${k?['title'] ?? ''}';
+      kRule.text = '${k?['rule'] ?? ''}';
+      kBody.text = '${k?['body'] ?? ''}';
+      kKw.text = '${k?['kw'] ?? ''}';
+      kPub.text = dateKey(st.now());
+      kErr = null;
+    });
+  }
+
+  Widget _kb() {
+    final all = st.kbAll..sort((a, b) => '${a['id']}'.compareTo('${b['id']}') != 0 ? '${a['id']}'.compareTo('${b['id']}') : asInt(b['ver']) - asInt(a['ver']));
+    final live = st.kbLive.map((k) => '${k['id']}__v${k['ver']}').toSet();
+    return _pageList('ナレッジ管理（規程・FAQ）', [
+      const Muted('AIは公開日を過ぎた最新版だけを回答に使います。'),
+      const SizedBox(height: 8),
+      if (kbEdit != null)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(kbEdit == 'new' ? '新規登録' : '${st.kbGet(kbEdit!)?['id']} の改訂', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 12, runSpacing: 12, children: [
+                SizedBox(width: 200, child: Pick<String>(label: '分類', value: kCat, items: const {'履修': '履修', '授業': '授業', '試験': '試験', '学費': '学費', '奨学金': '奨学金', '学生生活': '学生生活', '証明書': '証明書', 'IT': 'IT'}, onChanged: (v) => setState(() => kCat = v))),
+                SizedBox(width: 200, child: Pick<String>(label: '担当部署', value: kDept, items: const {'教務課': '教務課', '学生課': '学生課'}, onChanged: (v) => setState(() => kDept = v))),
+                SizedBox(width: 200, child: TextField(controller: kPub, decoration: const InputDecoration(labelText: '公開日 YYYY-MM-DD'))),
+              ]),
+              const SizedBox(height: 12),
+              TextField(controller: kTitle, decoration: const InputDecoration(labelText: '件名')),
+              const SizedBox(height: 12),
+              TextField(controller: kRule, decoration: const InputDecoration(labelText: '根拠（規程名・条項）')),
+              const SizedBox(height: 12),
+              TextField(controller: kBody, maxLines: 4, decoration: const InputDecoration(labelText: '本文')),
+              const SizedBox(height: 12),
+              TextField(controller: kKw, decoration: InputDecoration(labelText: '検索キーワード（空白区切り）', errorText: kErr)),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, children: [
+                FilledButton(
+                  onPressed: () {
+                    if (kTitle.text.trim().isEmpty || kBody.text.trim().isEmpty || kRule.text.trim().isEmpty) {
+              setState(() => kErr = '件名・根拠・本文を入力してください');
+              return;
+            }
+                    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(kPub.text.trim())) {
+              setState(() => kErr = '公開日を YYYY-MM-DD の形で入力してください');
+              return;
+            }
+                    st.kbSave(me!, kbEdit == 'new' ? null : kbEdit, {
+                      'cat': kCat,
+                      'dept': kDept,
+                      'year': 2027,
+                      'rule': kRule.text.trim(),
+                      'title': kTitle.text.trim(),
+                      'body': kBody.text.trim(),
+                      'kw': kKw.text.trim().isEmpty ? kTitle.text.trim() : kKw.text.trim(),
+                      'pub': parseDateKey(kPub.text.trim()),
+                    });
+                    toast(context, '保存しました（公開日 ${kPub.text.trim()}）');
+                    setState(() => kbEdit = null);
+                  },
+                  child: const Text('保存する'),
+                ),
+                OutlinedButton(onPressed: () => setState(() => kbEdit = null), child: const Text('キャンセル')),
+              ]),
+            ]),
+          ),
+        )
+      else
+        Align(alignment: Alignment.centerLeft, child: FilledButton(onPressed: () => _openKb('new'), child: const Text('規程・FAQを追加'))),
+      const SizedBox(height: 8),
+      ...all.map((k) {
+        final key = '${k['id']}__v${k['ver']}';
+        final p = asInt(k['pub']);
+        final status = live.contains(key) ? const Tag('AI参照中') : (p > st.now() ? const Tag('公開予定', color: caution) : const Tag('旧版', color: Colors.grey));
+        return Card(
+          child: ListTile(
+            title: Row(children: [Flexible(child: Text('${k['id']} 第${k['ver']}版　${k['title']}')), const SizedBox(width: 6), status]),
+            subtitle: Text('${k['rule']}・${k['year'] ?? 2027}年度・公開日 ${fmtYmd(p)}'),
+            trailing: TextButton(onPressed: () => _openKb(key), child: const Text('改訂')),
+          ),
+        );
+      }),
+    ]);
+  }
+
+  // ---------- 質問傾向の分析（REQ-UNI-019） ----------
+  Widget _analytics() {
+    const themes = ['履修', '学費', '授業', '学生生活', '奨学金', 'その他'];
+    const hist = [
+      [42, 18, 12, 9, 6, 8],
+      [55, 21, 10, 11, 7, 6],
+      [38, 15, 14, 8, 9, 7],
+      [61, 24, 9, 12, 5, 9],
+    ];
+    const hSelf = [.66, .63, .71, .68];
+    final ws = st.weekStart();
+    final cs = st.col('consults').values.where((c) => asInt(c['createdAt']) >= ws).toList();
+    final cur = themes.map((t) => cs.where((c) => t == 'その他' ? !themes.sublist(0, 5).contains(c['theme']) : c['theme'] == t).length).toList();
+    final rows = <List<dynamic>>[
+      for (var i = 0; i < 4; i++) ['${fmtMd(ws - (4 - i) * 7 * dayMs)}週', hist[i], hSelf[i]],
+      ['${fmtMd(ws)}週（今週）', cur, cs.isEmpty ? null : cs.where((c) => c['status'] == 'ai').length / cs.length],
+    ];
+    final top = <String, int>{};
+    for (final c in st.col('consults').values) {
+      final m = asList(c['msgs']);
+      if (m.isNotEmpty) top['${asDoc(m.first)['text']}'] = (top['${asDoc(m.first)['text']}'] ?? 0) + 1;
+    }
+    final topL = top.entries.toList()..sort((a, b) => b.value - a.value);
+    return _pageList('質問傾向の分析', [
+      const Muted('過去4週は表示確認用の模擬データ、今週はモックで実際に行われた相談の集計です。'),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: DataTable(columns: [const DataColumn(label: Text('週')), for (final t in themes) DataColumn(label: Text(t), numeric: true), const DataColumn(label: Text('自己解決率'), numeric: true)], rows: [
+          for (final r in rows)
+            DataRow(cells: [
+              DataCell(Text('${r[0]}')),
+              for (final v in (r[1] as List)) DataCell(Text('$v')),
+              DataCell(Text(r[2] == null ? '—' : '${((r[2] as double) * 100).round()}%')),
+            ]),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      const Text('根拠が見つからなかった質問（FAQ追加の候補）', style: TextStyle(fontWeight: FontWeight.bold)),
+      if (st.unansweredQuestions().isEmpty) const Muted('ありません。'),
+      ...st.unansweredQuestions().take(10).map((q) => ListTile(
+            dense: true,
+            title: Text(q),
+            trailing: can('kb')
+                ? TextButton(
+                    onPressed: () {
+                      _openKb('new');
+                      kTitle.text = q;
+                      kKw.text = q;
+                      setState(() => scr = 'kb');
+                    },
+                    child: const Text('FAQに追加'))
+                : null,
+          )),
+      const SizedBox(height: 12),
+      const Text('よくある質問', style: TextStyle(fontWeight: FontWeight.bold)),
+      if (topL.isEmpty) const Muted('まだ相談がありません。'),
+      ...topL.take(8).map((e) => ListTile(dense: true, title: Text(e.key), trailing: Text('${e.value}件'))),
+    ]);
+  }
+
+  // ---------- 学務データ取り込み（REQ-UNI-021） ----------
+  final csvCtl = TextEditingController();
+  CsvCheck? csv;
+  Widget _csv() {
+    final r = csv;
+    return _pageList('学務データ取り込み（CSV）', [
+      const Muted('学生・履修をCSVで取り込みます。形式を検証し、差分（追加・変更・削除）を確認してから反映します。'),
+      const SizedBox(height: 8),
+      TextField(controller: csvCtl, maxLines: 8, style: const TextStyle(fontFamily: 'monospace', fontSize: 13), decoration: const InputDecoration(labelText: 'CSVを貼り付け', hintText: '学籍番号,氏名,学部,学年,履修科目')),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, children: [
+        OutlinedButton(onPressed: () => setState(() => csvCtl.text = sampleCsv), child: const Text('サンプルCSVを入れる')),
+        FilledButton(onPressed: () => setState(() => csv = st.checkCsv(csvCtl.text)), child: const Text('検証して差分を確認')),
+      ]),
+      const SizedBox(height: 12),
+      if (r != null && r.errors.isNotEmpty) Section('形式エラー（${r.errors.length}件）。反映できません。', r.errors.map((e) => Text('・$e', style: const TextStyle(color: alert))).toList()),
+      if (r != null && r.errors.isEmpty)
+        Section('差分　追加 ${r.add.length}・変更 ${r.chg.length}・削除 ${r.del.length}', [
+          ...r.add.map((s) => Text('追加　${s.id} ${s.name} ${s.fac}${s.year}年')),
+          ...r.chg.map((c) => Text('変更　${c[1].id}　${c[0].fac}${c[0].year}年 ${c[0].enr!.join(';')} → ${c[1].fac}${c[1].year}年 ${c[1].enr!.join(';')}', style: const TextStyle(color: caution))),
+          ...r.del.map((s) => Text('削除　${s.id} ${s.name}', style: const TextStyle(color: alert))),
+          const SizedBox(height: 10),
+          FilledButton(
+            onPressed: r.add.length + r.chg.length + r.del.length == 0
+                ? null
+                : () {
+                    st.applyCsv(me!, r);
+                    setState(() => csv = null);
+                    toast(context, '差分を反映しました');
+                  },
+            child: const Text('この差分を反映する'),
+          ),
+        ]),
+    ]);
+  }
+
+  // ---------- 操作ログ（REQ-UNI-014） ----------
+  Widget _audit() {
+    final l = st.col('audit').values.toList()..sort((a, b) => asInt(b['at']).compareTo(asInt(a['at'])));
+    return _pageList('操作ログ', [
+      Muted('データの登録・変更・削除・出力を記録します（${l.length}件）。'),
+      ...l.take(200).map((x) => ListTile(
+            dense: true,
+            title: Text('${x['action']}　${x['target']}'),
+            subtitle: Text('${fmtDt(asInt(x['at']))}・${x['who']}${'${x['before']}${x['after']}'.isEmpty ? '' : '\n変更前：${x['before']}\n変更後：${x['after']}'}'),
+          )),
+    ]);
+  }
+
+  // ---------- 利用者・権限・連携（REQ-UNI-013） ----------
+  Widget _users() {
+    return _pageList('利用者・権限・連携', [
+      ...st.staffList.map((s) {
+        final l = st.col('lock')[st.lockKey(s.email)];
+        final locked = l != null && asInt(l['until']) > st.now();
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              SizedBox(width: 220, child: Text('${s.name}\n${s.email}')),
+              SizedBox(width: 200, child: Pick<String>(label: 'ロール', value: s.role, items: {for (final r in rolePerms.keys) r: r}, onChanged: (v) => st.changeRole(me!, s.email, v))),
+              s.mfa ? const Tag('多要素認証 設定済み') : const Tag('多要素認証 未設定', color: caution),
+              if (locked) Tag('ロック中 〜${fmtHm(asInt(l!['until']))}', color: alert),
+              if (locked) TextButton(onPressed: () => st.unlock(me!, s.email), child: const Text('解除')),
+            ]),
+          ),
+        );
+      }),
+      const SizedBox(height: 12),
+      const Text('連携設定（アダプタ）', style: TextStyle(fontWeight: FontWeight.bold)),
+      ...[
+        ['IF-01 LMS', 'LMSスタブ（シナリオ操作パネル）', 'Moodle Webサービス／Google Classroom API'],
+        ['IF-02 学務', 'CSV取り込み（サンプルCSV）', '学務システムのCSV'],
+        ['IF-03 SSO', 'テスト用アカウント（模擬SSO）', '学内認証基盤（SAML／OIDC）'],
+        ['IF-04 LLM', '模擬応答（規程・FAQから回答を組み立てる）', '本番契約のLLM API'],
+        ['通知', '画面上の通知表示（模擬）', 'APPBOX プッシュ配信'],
+        ['データ保存', 'この端末内（模擬）', '本番サーバー'],
+      ].map((r) => ListTile(dense: true, title: Text(r[0]), subtitle: Text('現在：${r[1]}\n本番：${r[2]}'))),
+      const Muted('画面とロジックは共通のまま、データの取得先（アダプタ）の差し替えで本番に移行します（REQ-UNI-028）。'),
+    ]);
+  }
+}
+
+extension on String {
+  String ifEmpty(String d) => isEmpty ? d : this;
+}

@@ -1,0 +1,139 @@
+import 'package:flutter/material.dart';
+
+import '../data/master.dart';
+import '../data/store.dart';
+import 'common.dart';
+
+/// シナリオ操作パネル（REQ-UNI-024）
+/// 外部システムで起きる出来事を発生させる。本番ビルド（APP_ENV=prod）では main.dart から参照されず含まれない。
+class ScenarioPanel extends StatefulWidget {
+  const ScenarioPanel({super.key});
+  @override
+  State<ScenarioPanel> createState() => _ScenarioPanelState();
+}
+
+class _ScenarioPanelState extends State<ScenarioPanel> {
+  String course = courses.first.id;
+  final aTitle = TextEditingController(text: '小テスト第2回'), aHours = TextEditingController(text: '28');
+  String subStu = testStudents.first.id;
+  String? subAssign, readNotice;
+  final gateCtl = TextEditingController();
+  String gate = '';
+  String gateStu = testStudents.first.id;
+  final termsCtl = TextEditingController(text: '窓口予約の情報を相談対応に利用する旨を追加しました。');
+  int scen = 0;
+
+  Widget _box(String title, List<Widget> c) => SizedBox(width: 340, child: Section(title, c));
+
+  @override
+  Widget build(BuildContext context) {
+    return StoreBuilder(builder: (context) {
+      final assigns = st.notices.where((n) => n['type'] == 'assign').toList();
+      final sent = st.notices.where((n) => ['notice', 'cancel', 'room'].contains(n['type'])).toList();
+      if (subAssign == null || !assigns.any((a) => a['id'] == subAssign)) subAssign = assigns.isEmpty ? null : '${assigns.first['id']}';
+      if (readNotice == null || !sent.any((a) => a['id'] == readNotice)) readNotice = sent.isEmpty ? null : '${sent.first['id']}';
+      final mails = st.col('mail').values.toList()..sort((a, b) => asInt(b['at']).compareTo(asInt(a['at'])));
+      return ListView(padding: const EdgeInsets.all(16), children: [
+        Text('シナリオ操作パネル', style: Theme.of(context).textTheme.headlineSmall),
+        const Muted('外部システムで起きる出来事や日付の経過を発生させます。発生させた出来事は、本番で外部連携から受けた場合と同じ処理を通ります。本番用のビルドには含めません。'),
+        const SizedBox(height: 12),
+        Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.start, children: [
+          _box('模擬時刻', [
+            ValueListenableBuilder<int>(valueListenable: st.clock, builder: (c, v, _) => Text('${fmtYmd(st.now())} ${fmtHm(st.now())}', style: const TextStyle(fontSize: 20))),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final e in {'+1時間': hourMs, '+6時間': 6 * hourMs, '+1日': dayMs, '+4日': 4 * dayMs, '+30日': 30 * dayMs}.entries) OutlinedButton(onPressed: () => st.advance(e.value), child: Text(e.key)),
+            ]),
+            Muted('課題締切24時間前の通知、規程の公開日、アカウント削除バッチ、ロック解除の確認に使います。\nシナリオ：${st.scenarioName}'),
+          ]),
+          _box('LMSスタブ（IF-01）', [
+            Pick<String>(label: '科目', value: course, items: {for (final c in courses) c.id: '${c.name}（${c.lms}）'}, onChanged: (v) => setState(() => course = v)),
+            const SizedBox(height: 8),
+            TextField(controller: aTitle, decoration: const InputDecoration(labelText: '課題名')),
+            const SizedBox(height: 8),
+            TextField(controller: aHours, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '締切（模擬時刻から何時間後）')),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: () {
+                final h = int.tryParse(aHours.text) ?? 0;
+                if (aTitle.text.trim().isEmpty || h <= 0) {
+                  toast(context, '課題名と締切を入力してください');
+                  return;
+                }
+                final m = st.lmsAssign(course, aTitle.text.trim(), h);
+                toast(context, 'LMSから$m分で取り込みました（基準15分以内）');
+              },
+              child: const Text('LMSで課題を登録'),
+            ),
+            const Divider(height: 24),
+            Pick<String>(label: '提出する学生', value: subStu, items: {for (final s in testStudents) s.id: '${s.id} ${s.name}'}, onChanged: (v) => setState(() => subStu = v)),
+            const SizedBox(height: 8),
+            if (subAssign != null) Pick<String>(label: '課題', value: subAssign!, items: {for (final a in assigns) '${a['id']}': '${a['title']}'}, onChanged: (v) => setState(() => subAssign = v)),
+            const SizedBox(height: 8),
+            OutlinedButton(onPressed: subAssign == null ? null : () => toast(context, st.lmsSubmit(subAssign!, subStu)), child: const Text('LMSで提出')),
+          ]),
+          _box('他の学生の操作', [
+            if (readNotice != null) Pick<String>(label: '連絡', value: readNotice!, items: {for (final n in sent) '${n['id']}': '${n['important'] == true ? '【重要】' : ''}${n['title']}'}, onChanged: (v) => setState(() => readNotice = v)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, children: [
+              for (final p in [.3, .6]) OutlinedButton(onPressed: readNotice == null ? null : () => toast(context, '${st.simulateReads(readNotice!, p)}人が既読にしました'), child: Text('${(p * 100).round()}%が既読にする')),
+            ]),
+            const Muted('テスト用の6名を除く模擬学生が既読操作をします。'),
+          ]),
+          _box('入館ゲート（学生証QRの検証）', [
+            Pick<String>(label: 'QRを提示する学生', value: gateStu, items: {for (final s in testStudents) s.id: '${s.id} ${s.name}'}, onChanged: (v) => setState(() => gateStu = v)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              OutlinedButton(onPressed: () => setState(() => gate = st.verifyQr(st.qrToken(gateStu, st.qrWin()))), child: const Text('いま表示中のQRを読み取る')),
+              OutlinedButton(onPressed: () => setState(() => gate = st.verifyQr(st.qrToken(gateStu, st.qrWin() - 1))), child: const Text('61秒前に撮影した画像を読み取る')),
+            ]),
+            const SizedBox(height: 8),
+            TextField(controller: gateCtl, decoration: const InputDecoration(labelText: 'または読み取り内容を貼り付け', hintText: 'UNI1.…')),
+            TextButton(onPressed: () => setState(() => gate = st.verifyQr(gateCtl.text)), child: const Text('検証')),
+            if (gate.isNotEmpty) Text(gate, style: TextStyle(fontWeight: FontWeight.bold, color: gate.startsWith('✔') ? brand : alert)),
+          ]),
+          _box('認証アプリ（模擬）', [
+            ValueListenableBuilder<int>(
+              valueListenable: st.clock,
+              builder: (c, v, _) => Column(children: [
+                for (final s in st.staffList)
+                  Row(children: [Expanded(child: Text('${s.email.split('@').first}@')), SelectableText(st.mfaCode(s.email), style: const TextStyle(fontSize: 20, letterSpacing: 2))]),
+              ]),
+            ),
+            const Muted('30秒ごとに変わる確認コード。管理Webのログインに使います。'),
+          ]),
+          _box('利用規約の改訂', [
+            Text('現在：第${st.termsVer}版'),
+            const SizedBox(height: 8),
+            TextField(controller: termsCtl, decoration: const InputDecoration(labelText: '改訂内容')),
+            const SizedBox(height: 8),
+            OutlinedButton(
+                onPressed: () {
+                  st.reviseTerms(termsCtl.text.trim());
+                  toast(context, '規約を改訂しました。学生は次回表示で再同意が必要です');
+                },
+                child: Text('第${st.termsVer + 1}版として公開')),
+          ]),
+          _box('送信メール（模擬）', [
+            if (mails.isEmpty) const Muted('まだありません。'),
+            ...mails.take(4).map((m) => Muted('${fmtDt(asInt(m['at']))} → ${m['to']}\n${m['subject']}')),
+          ]),
+          _box('検証データの初期化（クレオ管理者）', [
+            Pick<int>(label: 'シナリオ', value: scen, items: {for (var i = 0; i < scenarios.length; i++) i: scenarios[i].name}, onChanged: (v) => setState(() => scen = v)),
+            const SizedBox(height: 8),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: alert),
+              onPressed: () async {
+                final ok = await confirm(context, '初期化しますか？', '「${scenarios[scen].name}」の初期データに戻します。すべてのテスターの連絡・既読・相談などが消えます（指摘は残ります）。', ok: '初期化する', danger: true);
+                if (!ok) return;
+                await st.reset(scenarios[scen]);
+                if (context.mounted) toast(context, '初期化しました：${scenarios[scen].name}');
+              },
+              child: const Text('選んだシナリオの初期データに戻す'),
+            ),
+          ]),
+        ]),
+      ]);
+    });
+  }
+}

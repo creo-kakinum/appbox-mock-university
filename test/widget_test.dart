@@ -1,0 +1,87 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:uni_student_app/ai/ai_engine.dart';
+import 'package:uni_student_app/data/backend.dart';
+import 'package:uni_student_app/data/master.dart';
+import 'package:uni_student_app/data/store.dart';
+
+class MemBackend implements Backend {
+  final _c = StreamController<void>.broadcast();
+  @override
+  String get label => 'テスト';
+  @override
+  bool get shared => false;
+  @override
+  Future<Map<String, Map<String, Map<String, dynamic>>>> loadAll() async => {};
+  @override
+  Future<void> put(String col, String id, Map<String, dynamic> doc) async {}
+  @override
+  Future<void> delete(String col, String id) async {}
+  @override
+  Future<void> clearExcept(List<String> keepCols) async {}
+  @override
+  Stream<void> get changes => _c.stream;
+  @override
+  void dispose() => _c.close();
+}
+
+void main() {
+  late AppStore s;
+  setUp(() async {
+    s = AppStore(MemBackend());
+    s.ready = true;
+  });
+
+  test('履修科目で対象を絞ると履修者だけになる', () {
+    final r = s.targets({'course': 'C102'});
+    expect(r.every((x) => isEnrolled(x, courseById('C102')!)), isTrue);
+    expect(r.any((x) => x.id == 'S26E2001'), isTrue);
+  });
+
+  test('学生証QRは60秒を過ぎると認証できない', () {
+    expect(s.verifyQr(s.qrToken('S26E2001', s.qrWin())).startsWith('✔'), isTrue);
+    expect(s.verifyQr(s.qrToken('S26E2001', s.qrWin() - 1)).startsWith('✖'), isTrue);
+  });
+
+  test('パスワードを5回誤るとロックされる', () {
+    String? m;
+    for (var i = 0; i < 5; i++) {
+      m = s.passwordLogin('gakusei@sakura.example', 'x');
+    }
+    expect(m, contains('ロック'));
+    expect(s.passwordLogin('gakusei@sakura.example', staffPassword), contains('ロック'));
+  });
+
+  test('CSVの差分を検出し、形式エラーを返す', () {
+    final ok = s.checkCsv(sampleCsv);
+    expect(ok.errors, isEmpty);
+    expect(ok.add.length, 1);
+    expect(ok.chg.length, 1);
+    expect(ok.del.length, 1);
+    final ng = s.checkCsv('学籍番号,氏名,学部,学年,履修科目\nX1,山田,文学部,9,C999');
+    expect(ng.errors.length, greaterThanOrEqualTo(3));
+  });
+
+  test('AIは根拠の無い質問に推測で答えない', () {
+    final r = AiEngine.ruleAnswer('学食のおすすめは？', s.kbLive);
+    expect(r.found, isFalse);
+    final r2 = AiEngine.ruleAnswer('何単位まで履修できる？', s.kbLive);
+    expect(r2.found, isTrue);
+    expect(r2.refs.first, startsWith('K02'));
+  });
+
+  test('公開日前の規程はAIの参照対象にならない', () {
+    final k02 = s.kbLive.firstWhere((k) => k['id'] == 'K02');
+    expect(k02['ver'], 1);
+    s.advance(4 * dayMs);
+    expect(s.kbLive.firstWhere((k) => k['id'] == 'K02')['ver'], 2);
+  });
+
+  test('再通知は未読の学生だけに送る', () {
+    final m = s.staffBy('kyomu@sakura.example')!;
+    final id = s.sendNotice(m, {'type': 'notice', 'title': 't', 'body': 'b', 'important': true, 'target': <String, dynamic>{}, 'recipients': ['S26E2001', 'S26E2002']});
+    s.markRead(s.notice(id)!, 'S26E2001');
+    expect(s.renotify(m, s.notice(id)!), 1);
+  });
+}

@@ -1,0 +1,200 @@
+// マスタデータ（学務CSVのサンプルに相当する架空の模擬データ）
+// 本番では学務システムのCSV取り込み（IF-02）とLMS連携（IF-01）から作られる。
+
+const String univName = 'さくら学院大学（架空）';
+const List<String> faculties = ['経済学部', '法学部', '情報学部'];
+const Map<String, String> facByCode = {'E': '経済学部', 'J': '法学部', 'I': '情報学部'};
+const List<String> periodTimes = ['9:00', '10:40', '13:00', '14:40', '16:20'];
+const String dayNames = '月火水木金';
+
+const int hourMs = 3600000;
+const int dayMs = 86400000;
+const int minMs = 60000;
+
+/// 模擬時刻の起点：2027/04/06(火) 9:00 JST（履修登録期）
+final int baseTime = DateTime.parse('2027-04-06T00:00:00Z').millisecondsSinceEpoch;
+
+class Course {
+  final String id, name, room, teacher, lms;
+  final int day, period;
+  final List<String> facs;
+  final List<int> years;
+  const Course(this.id, this.name, this.day, this.period, this.room, this.teacher, this.facs, this.years, this.lms);
+}
+
+const List<Course> courses = [
+  Course('C101', 'ミクロ経済学', 0, 1, 'A-201', '中村 教授', ['経済学部'], [1, 2], 'Moodle'),
+  Course('C102', '統計学入門', 0, 3, 'B-105', '山本 准教授', faculties, [1, 2], 'Google Classroom'),
+  Course('C103', '民法総論', 1, 2, 'A-301', '高橋 教授', ['法学部'], [1, 2], 'Moodle'),
+  Course('C104', 'データサイエンス演習', 2, 2, '情報棟301', '伊藤 講師', ['経済学部', '情報学部'], [2, 3], 'Google Classroom'),
+  Course('C105', '英語コミュニケーションII', 3, 1, 'C-12', 'Smith 講師', faculties, [2], 'Moodle'),
+  Course('C106', 'プログラミング基礎', 4, 2, '情報棟201', '渡辺 准教授', ['情報学部'], [1, 2], 'Google Classroom'),
+  Course('C107', 'キャリアデザイン', 3, 4, '講堂', '小林 教授', faculties, [3], 'Moodle'),
+  Course('C108', 'ゼミナールI', 4, 4, 'A-405', '加藤 教授', ['経済学部', '法学部'], [3, 4], 'Moodle'),
+];
+
+Course? courseById(String? id) {
+  for (final c in courses) {
+    if (c.id == id) return c;
+  }
+  return null;
+}
+
+class Student {
+  final String id, name, fac;
+  final int year;
+  final List<String>? enr; // 履修（CSVで明示された場合）
+  const Student(this.id, this.name, this.fac, this.year, [this.enr]);
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'fac': fac, 'year': year, if (enr != null) 'enr': enr};
+  static Student fromJson(Map<String, dynamic> j) => Student(
+        j['id'] as String,
+        j['name'] as String,
+        j['fac'] as String,
+        (j['year'] as num).toInt(),
+        j['enr'] == null ? null : List<String>.from(j['enr'] as List),
+      );
+}
+
+const List<Student> testStudents = [
+  Student('S26E2001', '青木 遥', '経済学部', 2, ['C101', 'C102', 'C104', 'C105']),
+  Student('S26E2002', '井上 蓮', '経済学部', 2, ['C101', 'C102', 'C105']),
+  Student('S26J1003', '上田 美咲', '法学部', 1, ['C102', 'C103']),
+  Student('S26I2004', '江口 大翔', '情報学部', 2, ['C102', 'C104', 'C105', 'C106']),
+  Student('S26E3005', '小野 結衣', '経済学部', 3, ['C104', 'C107', 'C108']),
+  Student('S26J4006', '加藤 悠真', '法学部', 4, ['C107', 'C108']),
+];
+
+int fnv(String s) {
+  var h = 2166136261;
+  for (final u in s.codeUnits) {
+    h ^= u;
+    // 32bit乗算（Web版でも桁あふれしないよう16bitずつ計算）
+    h = ((h * 0x193) + (((h * 0x100) & 0xFFFF) << 16)) & 0xFFFFFFFF;
+  }
+  return h;
+}
+
+/// 対象人数・既読率の確認用に、テスト用6名以外の模擬学生114名を決まった規則で作る
+List<Student> buildRoster0() {
+  const sur = ['佐藤', '鈴木', '高橋', '田中', '渡辺', '伊藤', '山本', '中村', '小林', '吉田', '山田', '松本', '林', '清水', '森', '池田', '橋本', '石川'];
+  const giv = ['葵', '湊', '陽菜', '蒼', '結菜', '樹', '凛', '朝陽', '芽依', '律', '紬', '颯', '澪', '晴', '杏', '奏', '心春', '新'];
+  final out = <Student>[...testStudents];
+  var i = 0;
+  for (final k in ['E', 'J', 'I']) {
+    for (var y = 1; y <= 4; y++) {
+      for (var n = 0; n < 10; n++) {
+        i++;
+        out.add(Student('S26$k$y${(100 + i).toString().padLeft(3, '0')}', '${sur[(i * 7) % sur.length]} ${giv[(i * 5) % giv.length]}', facByCode[k]!, y));
+      }
+    }
+  }
+  return out;
+}
+
+bool isEnrolled(Student s, Course c) {
+  if (s.enr != null) return s.enr!.contains(c.id);
+  return c.facs.contains(s.fac) && c.years.contains(s.year) && fnv(s.id + c.id) % 4 != 0;
+}
+
+/// AIが参照する規程・FAQ（版・公開日つき）
+final List<Map<String, dynamic>> kb0 = [
+  _kb('K01', 1, '履修', '教務課', '履修規程 第5条', '履修登録の期間と方法', '春学期の履修登録期間は4月5日〜4月12日。学生ポータルの「履修登録」から登録する。期間外の登録は原則認めない。', '履修登録 期間 方法 いつまで 締切 登録'),
+  _kb('K02', 1, '履修', '教務課', '履修規程 第7条', '履修できる単位の上限', '1年間に履修登録できる単位数の上限は49単位とする。前年度GPAが3.0以上の者は54単位まで登録できる。', '上限 単位数 何単位 キャップ 49 GPA'),
+  _kb('K02', 2, '履修', '教務課', '履修規程 第7条（2027年度改正）', '履修できる単位の上限', '1年間に履修登録できる単位数の上限は46単位とする。前年度GPAが3.0以上の者は52単位まで登録できる。', '上限 単位数 何単位 キャップ 46 GPA',
+      pub: DateTime.parse('2027-04-09T15:00:00Z').millisecondsSinceEpoch),
+  _kb('K03', 1, '履修', '教務課', '履修規程 第9条', '履修の追加・削除', '履修登録期間後、4月19日〜4月23日の修正期間に限り科目の追加・削除ができる。', '追加 削除 取り消し 修正 変更'),
+  _kb('K04', 1, '授業', '教務課', '授業規程 第12条', '欠席と公欠', '忌引・感染症・大学が認める課外活動による欠席は、所定の届出により公欠扱いとなる。届出は欠席後1週間以内に教務課へ提出する。', '欠席 公欠 休む 病気 忌引 届出'),
+  _kb('K05', 1, '授業', '教務課', '授業規程 第15条', '休講・補講の確認', '休講・教室変更・補講は学生アプリで履修者に通知する。台風等による一斉休講は大学ウェブサイトでも告知する。', '休講 補講 教室変更 台風'),
+  _kb('K06', 1, '試験', '教務課', '試験規程 第8条', '追試験', '病気等やむを得ない理由で定期試験を欠席した者は、試験日から3日以内に追試験を申請できる。診断書等の証明書が必要。', '追試 試験 欠席 再試験'),
+  _kb('K07', 1, '学費', '学生課', '学費規程 第4条', '学費の納入期限と延納', '春学期の学費の納入期限は4月30日。経済的理由で期限までに納入できない場合、学生課に延納を申請できる。', '学費 授業料 納入 支払い 延納 期限 振込'),
+  _kb('K08', 1, '奨学金', '学生課', '奨学金要項', '奨学金の申請', '日本学生支援機構奨学金の春季募集説明会は4月中旬に実施する。申請書類は学生課で配布する。', '奨学金 給付 貸与 申請 支援機構'),
+  _kb('K09', 1, '学生生活', '学生課', '学生証取扱規程 第6条', '学生証の再発行', '学生証を紛失した場合は学生課で再発行を申請する。手数料は1,000円。デジタル学生証はアプリに再ログインすると表示される。', '学生証 紛失 再発行 なくした'),
+  _kb('K10', 1, '証明書', '教務課', '証明書発行要項', '各種証明書の発行', '在学証明書・成績証明書は証明書自動発行機で即日発行できる。手数料は1通200円。', '証明書 在学証明 成績証明 発行'),
+  _kb('K11', 1, '学生生活', '学生課', '施設利用要項', '課外活動の施設予約', 'サークル等の施設予約は利用日の7日前までに学生課へ申請する。', 'サークル 施設 予約 部活 課外活動'),
+  _kb('K12', 1, 'IT', '学生課', '情報センター利用案内', '学内Wi-Fiとアカウント', '学内Wi-Fiは大学アカウントで接続できる。パスワードを忘れた場合は情報センター窓口で再設定する。', 'wifi Wi-Fi ネット パスワード アカウント 接続'),
+];
+
+Map<String, dynamic> _kb(String id, int ver, String cat, String dept, String rule, String title, String body, String kw, {int? pub}) => {
+      'id': id,
+      'ver': ver,
+      'cat': cat,
+      'dept': dept,
+      'rule': rule,
+      'title': title,
+      'body': body,
+      'kw': kw,
+      'year': 2027,
+      'pub': pub ?? (baseTime - 200 * dayMs),
+    };
+
+List<Map<String, dynamic>> notices0() => [
+      {'id': 'N0', 'type': 'notice', 'title': '定期健康診断の受診について', 'body': '4月12日〜16日に体育館で定期健康診断を実施します。全学生が対象です。日程は学部ごとに異なります。', 'important': true, 'target': <String, dynamic>{}, 'createdAt': baseTime - 26 * hourMs, 'by': '教務課'},
+      {'id': 'N1', 'type': 'notice', 'title': '図書館の開館時間変更', 'body': '4月から平日の開館時間を21時までに延長します。', 'important': false, 'target': <String, dynamic>{}, 'createdAt': baseTime - 50 * hourMs, 'by': '教務課'},
+      {'id': 'A0', 'type': 'assign', 'courseId': 'C102', 'title': '統計学入門 レポート1', 'body': '記述統計に関するレポートを提出してください。', 'src': 'Google Classroom', 'due': baseTime + 30 * hourMs, 'lmsAt': baseTime - 48 * hourMs, 'importedAt': baseTime - 48 * hourMs + 6 * minMs, 'target': {'course': 'C102'}, 'createdAt': baseTime - 48 * hourMs + 6 * minMs, 'by': 'LMS連携'},
+    ];
+
+class Staff {
+  final String email, name, role, dept;
+  final bool mfa;
+  final List<String> courses;
+  const Staff(this.email, this.name, this.role, this.dept, this.mfa, [this.courses = const []]);
+  Staff copyWith({String? role, bool? mfa}) => Staff(email, name, role ?? this.role, dept, mfa ?? this.mfa, courses);
+}
+
+const List<Staff> staff0 = [
+  Staff('kyomu@sakura.example', '教務 太郎', '教務職員', '教務課', true),
+  Staff('gakusei@sakura.example', '学生 花子', '学生課職員', '学生課', true),
+  Staff('kyoin@sakura.example', '山本 准教授', '教員', '経済学部', false, ['C102']),
+  Staff('admin@sakura.example', '情報 管理者', 'システム管理者', '情報センター', true),
+];
+const String staffPassword = 'Mock#2027';
+
+const List<List<String>> adminScreens = [
+  ['dash', 'ダッシュボード'],
+  ['send', '連絡の配信'],
+  ['reads', '既読管理'],
+  ['inbox', '相談の有人対応'],
+  ['kb', 'ナレッジ管理'],
+  ['analytics', '質問傾向の分析'],
+  ['csv', '学務データ取り込み'],
+  ['audit', '操作ログ'],
+  ['users', '利用者・権限・連携'],
+];
+
+const Map<String, List<String>> rolePerms = {
+  '教務職員': ['dash', 'send', 'reads', 'inbox', 'csv', 'audit'],
+  '学生課職員': ['dash', 'inbox', 'kb', 'analytics'],
+  '教員': ['dash', 'send', 'reads'],
+  'システム管理者': ['dash', 'users', 'audit', 'csv'],
+};
+
+const Map<String, String> typeLabel = {
+  'notice': 'お知らせ',
+  'cancel': '休講',
+  'room': '教室変更',
+  'assign': '課題',
+  'remind': '締切通知',
+  'reply': '相談の回答',
+};
+
+class Scenario {
+  final String name;
+  final int adv;
+  final int terms;
+  const Scenario(this.name, this.adv, this.terms);
+}
+
+const List<Scenario> scenarios = [
+  Scenario('標準（全シナリオ共通・4/6 9:00）', 0, 1),
+  Scenario('S3 規程改訂（4/9 23:00 から開始）', 3 * dayMs + 14 * hourMs, 1),
+  Scenario('S5 規約改訂後の再同意', 0, 2),
+];
+
+const String sampleCsv = '''学籍番号,氏名,学部,学年,履修科目
+S26E2001,青木 遥,経済学部,3,C101;C102;C104;C105
+S26E2002,井上 蓮,経済学部,2,C101;C102;C105
+S26J1003,上田 美咲,法学部,1,C102;C103
+S26I2004,江口 大翔,情報学部,2,C102;C104;C105;C106
+S26E3005,小野 結衣,経済学部,3,C104;C107;C108
+S26I1901,新井 翼,情報学部,1,C102;C106''';
