@@ -995,7 +995,7 @@ extension _More on _StudentAppState {
                       ? const Tag('予約済み')
                       : OutlinedButton(
                           onPressed: () {
-                            st.reserve(sid!, b.id);
+                            st.reserveBook(sid!, b.id);
                             toast(context, '予約しました。返却されたらお知らせします');
                           },
                           child: const Text('予約')),

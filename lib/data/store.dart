@@ -715,7 +715,7 @@ class AppStore extends ChangeNotifier {
     put('lib', '${sid}__$bid', {...asDoc(d['lib']!['${sid}__$bid']), 'due': l.due + 14 * dayMs, 'renewed': true});
   }
 
-  void reserve(String sid, String bid) => put('lib', 'R__${sid}__$bid', {'at': now()});
+  void reserveBook(String sid, String bid) => put('lib', 'R__${sid}__$bid', {'at': now()});
 
   // ---------- 証明書 ----------
   List<MapEntry<String, Doc>> myCerts(String sid) => d['cert']!.entries.where((e) => e.value['sid'] == sid).toList()..sort((a, b) => asInt(b.value['at']).compareTo(asInt(a.value['at'])));
