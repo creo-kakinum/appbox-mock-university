@@ -7,6 +7,7 @@ import 'ui/admin_app.dart';
 import 'ui/common.dart';
 import 'ui/guide.dart';
 import 'ui/scenario_panel.dart';
+import 'ui/splash.dart';
 import 'ui/student_app.dart';
 
 late final AppStore store;
@@ -31,7 +32,7 @@ class UniApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
-      home: const RootShell(),
+      home: const Boot(child: RootShell()),
     );
   }
 }
