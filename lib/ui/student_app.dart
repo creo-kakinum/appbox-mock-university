@@ -241,7 +241,7 @@ class _StudentAppState extends State<StudentApp> {
   }
 
   String idpUser = testStudents.first.id;
-  final idpPw = TextEditingController();
+  final idpPw = TextEditingController(text: 'test');
   String? idpErr;
   Widget _idp() {
     _setId('STU-LOGIN-SSO');
@@ -273,7 +273,7 @@ class _StudentAppState extends State<StudentApp> {
               tab = 0;
               seen = null;
               idpErr = null;
-              idpPw.clear();
+              idpPw.text = 'test';
             });
           },
           child: const Text('サインイン'),

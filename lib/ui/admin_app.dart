@@ -18,7 +18,7 @@ class _AdminAppState extends State<AdminApp> {
   String step = 'login'; // login / mfa / setup / in
   String scr = 'dash';
   String? err;
-  final eCtl = TextEditingController(), pCtl = TextEditingController(), codeCtl = TextEditingController();
+  final eCtl = TextEditingController(text: 'kyomu@sakura.example'), pCtl = TextEditingController(text: staffPassword), codeCtl = TextEditingController();
   List<String> lastInbox = [];
 
   Staff? get me => st.staffBy(email);
@@ -85,7 +85,7 @@ class _AdminAppState extends State<AdminApp> {
         step = 'login';
         err = null;
         codeCtl.clear();
-        pCtl.clear();
+        pCtl.text = staffPassword;
       });
 
   // ---------- ログイン・多要素認証（REQ-UNI-012） ----------
@@ -124,6 +124,19 @@ class _AdminAppState extends State<AdminApp> {
       ]);
     } else {
       form = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final s in st.staffList)
+            ChoiceChip(
+              label: Text(s.role),
+              selected: eCtl.text.trim() == s.email,
+              onSelected: (_) => setState(() {
+                eCtl.text = s.email;
+                pCtl.text = staffPassword;
+                err = null;
+              }),
+            ),
+        ]),
+        const SizedBox(height: 12),
         TextField(controller: eCtl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'メールアドレス')),
         const SizedBox(height: 10),
         TextField(controller: pCtl, obscureText: true, decoration: InputDecoration(labelText: 'パスワード', errorText: err, errorMaxLines: 3)),
@@ -144,6 +157,7 @@ class _AdminAppState extends State<AdminApp> {
               email = e;
               step = st.staffBy(e)!.mfa ? 'mfa' : 'setup';
               err = null;
+              codeCtl.text = st.mfaCode(e); // テスト用に確認コードを入れておく
             });
           },
           child: const Text('次へ'),
@@ -167,7 +181,7 @@ class _AdminAppState extends State<AdminApp> {
                 ]),
               ),
             ),
-            if (Env.isMock) const Muted('テスト用：kyomu@ / gakusei@ / kyoin@ / admin@sakura.example、パスワード $staffPassword。確認コードはシナリオ操作パネルの「認証アプリ（模擬）」に表示されます。'),
+            if (Env.isMock) const Muted('テスト用の値が入っています。ロールを選び、「次へ」→「ログイン」で入れます。'),
           ]),
         ),
       ),
