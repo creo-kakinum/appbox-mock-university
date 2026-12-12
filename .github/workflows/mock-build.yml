@@ -47,6 +47,17 @@ jobs:
       - run: flutter create . --project-name uni_student_app --org jp.example.unimock --platforms=android,web
       - run: python3 tool/patch_android.py .
       - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=APP_ENV=mock
+      - name: 主要画面のスクリーンショット（デザイン確認用、screens ブランチに保存）
+        continue-on-error: true
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+          python tool/screens.py "${{ github.event.repository.name }}"
+          cd screens
+          git init -q -b screens
+          git -c user.name="mock-build" -c user.email="actions@users.noreply.github.com" add .
+          git -c user.name="mock-build" -c user.email="actions@users.noreply.github.com" commit -q -m "screens ${{ github.run_number }}"
+          git push -f -q "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" screens
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

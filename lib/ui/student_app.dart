@@ -52,6 +52,10 @@ class _StudentAppState extends State<StudentApp> {
     super.initState();
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
+      if (mockStudent.value != null) {
+        _onMockUser(); // URLや上の帯で指定された学生を優先
+        return;
+      }
       setState(() => sid = p.getString('stu-sid'));
       mockStudent.value = sid;
     });

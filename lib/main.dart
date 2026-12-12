@@ -50,6 +50,25 @@ class _RootShellState extends State<RootShell> {
   AppMode mode = AppMode.student;
   final GlobalKey shotKey = GlobalKey();
 
+  @override
+  void initState() {
+    super.initState();
+    // URLで表示とユーザーを指定して開ける（例：?view=admin&user=kyomu@sakura.example）
+    final q = Uri.base.queryParameters;
+    mode = {'admin': AppMode.admin, 'guardian': AppMode.guardian, 'guide': AppMode.guide}[q['view']] ?? AppMode.student;
+    final u = q['user'];
+    if (u != null && u.isNotEmpty) {
+      if (mode == AppMode.admin) {
+        mockStaff.value = u;
+      } else if (mode == AppMode.guardian) {
+        mockGuardian.value = u;
+      } else {
+        mockStudent.value = u;
+      }
+    }
+    if (q['panel'] == '1') scenarioOpen = true;
+  }
+
   String screenId() {
     switch (mode) {
       case AppMode.student:
