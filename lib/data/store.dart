@@ -1038,7 +1038,7 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void unlock() {
+  void bioUnlock() {
     locked = false;
     notifyListeners();
   }

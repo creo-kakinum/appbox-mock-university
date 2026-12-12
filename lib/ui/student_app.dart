@@ -1889,7 +1889,7 @@ extension _Diff on _StudentAppState {
           child: InkWell(
             onTap: () async {
               await Future.delayed(const Duration(milliseconds: 600));
-              st.unlock();
+              st.bioUnlock();
               if (mounted) toast(context, '顔認証でロックを解除しました');
             },
             child: const Center(
