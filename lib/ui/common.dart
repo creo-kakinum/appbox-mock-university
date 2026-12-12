@@ -296,11 +296,12 @@ class MockBanner extends StatelessWidget {
 
   Widget _chip(String text, {bool dark = false, IconData? icon}) => Container(
         height: 28,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.only(left: 7, right: 2),
         decoration: BoxDecoration(color: dark ? const Color(0xFF14201C) : Colors.white.withValues(alpha: .95), borderRadius: BorderRadius.circular(7)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: dark ? Colors.white : const Color(0xFF14201C))),
-          Icon(icon ?? Icons.arrow_drop_down, size: 18, color: dark ? Colors.white : const Color(0xFF14201C)),
+          Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: dark ? Colors.white : const Color(0xFF14201C))),
+          Icon(icon ?? Icons.arrow_drop_down, size: icon == null ? 16 : 13, color: dark ? Colors.white : const Color(0xFF14201C)),
+          if (icon != null) const SizedBox(width: 4),
         ]),
       );
 
@@ -317,6 +318,7 @@ class MockBanner extends StatelessWidget {
       color: alert,
       child: SizedBox(
         height: 40,
+        width: double.infinity,
         child: ListenableBuilder(
           listenable: Listenable.merge([st, mockStudent, mockStaff, mockGuardian]),
           builder: (context, _) {
@@ -324,7 +326,7 @@ class MockBanner extends StatelessWidget {
             Widget? user;
             if (mode == 'student') {
               final cur = mockStudent.value;
-              user = _menu<String>(cur == null ? '未ログイン' : (st.stu(cur)?.name ?? cur), {'': '未ログイン', for (final t in testStudents) t.id: '${t.name}（${t.fac.replaceAll('学部', '')}${t.year}年）'}, (v) => mockStudent.value = v.isEmpty ? null : v, tooltip: 'ユーザーを切り替える');
+              user = _menu<String>(cur == null ? '未ログイン' : (st.stu(cur)?.name.split(' ').first ?? cur), {'': '未ログイン', for (final t in testStudents) t.id: '${t.name}（${t.fac.replaceAll('学部', '')}${t.year}年）'}, (v) => mockStudent.value = v.isEmpty ? null : v, tooltip: 'ユーザーを切り替える');
             } else if (mode == 'admin') {
               final cur = mockStaff.value;
               user = _menu<String>(cur == null ? '未ログイン' : (st.staffBy(cur)?.role ?? cur), {'': '未ログイン', for (final t in st.staffList) t.email: '${t.role}：${t.name}'}, (v) => mockStaff.value = v.isEmpty ? null : v, tooltip: 'ユーザーを切り替える');
@@ -333,17 +335,17 @@ class MockBanner extends StatelessWidget {
             }
             return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(children: [
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6)),
                   child: const Text('モック', style: TextStyle(color: Color(0xFFC9372B), fontSize: 11.5, fontWeight: FontWeight.w800)),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 _menu<String>(views[mode] ?? '', views, onMode, tooltip: '表示を切り替える'),
-                if (user != null) ...[const SizedBox(width: 6), user],
-                const SizedBox(width: 6),
+                if (user != null) ...[const SizedBox(width: 4), user],
+                const SizedBox(width: 4),
                 ValueListenableBuilder<int>(
                   valueListenable: st.clock,
                   builder: (c, v, _) {
@@ -354,7 +356,7 @@ class MockBanner extends StatelessWidget {
                     }, tooltip: '模擬時刻を進める');
                   },
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 InkWell(onTap: onScenario, borderRadius: BorderRadius.circular(7), child: _chip('操作', dark: !scenarioOpen, icon: scenarioOpen ? Icons.close : Icons.tune)),
               ]),
             );
