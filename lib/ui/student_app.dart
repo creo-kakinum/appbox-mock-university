@@ -51,12 +51,43 @@ class _StudentAppState extends State<StudentApp> {
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((p) {
-      if (mounted) setState(() => sid = p.getString('stu-sid'));
+      if (!mounted) return;
+      setState(() => sid = p.getString('stu-sid'));
+      mockStudent.value = sid;
     });
+    mockStudent.addListener(_onMockUser);
+  }
+
+  /// 上の帯でユーザーが選ばれたら、ログイン手順なしでその学生に切り替える
+  Future<void> _onMockUser() async {
+    final v = mockStudent.value;
+    if (v == sid) return;
+    if (v == null) {
+      await _logout();
+      return;
+    }
+    final a = st.acct(v);
+    if (a['consentVer'] == null || a['notif'] == null) {
+      st.put('acct', v, {...a, 'consentVer': st.termsVer, 'consentAt': a['consentAt'] ?? st.now(), 'notif': a['notif'] ?? 'granted'});
+    }
+    final p = await SharedPreferences.getInstance();
+    await p.setString('stu-sid', v);
+    if (!mounted) return;
+    setState(() {
+      sid = v;
+      idp = false;
+      tab = 0;
+      sub = null;
+      chatId = null;
+      seen = null;
+      push = null;
+    });
+    toast(context, '${st.stu(v)?.name ?? v}さんの画面に切り替えました');
   }
 
   @override
   void dispose() {
+    mockStudent.removeListener(_onMockUser);
     pushTimer?.cancel();
     askCtl.dispose();
     scrollCtl.dispose();
@@ -222,21 +253,56 @@ class _StudentAppState extends State<StudentApp> {
   Widget _login() {
     _setId('STU-LOGIN');
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(width: 84, height: 84, decoration: BoxDecoration(color: brand, borderRadius: BorderRadius.circular(22)), alignment: Alignment.center, child: const Text('さ', style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold))),
-            const SizedBox(height: 16),
-            Text('$univName\n学生アプリ', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 8),
-            const Muted('大学のアカウントでログインします'),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: () => setState(() => idp = true), child: const Text('大学アカウントでログイン（SSO）')),
-            if (Env.isMock) const Padding(padding: EdgeInsets.only(top: 12), child: Muted('モックではテスト用アカウントでログインします')),
-          ]),
-        ),
-      ),
+      body: LayoutBuilder(builder: (context, c) {
+        final heroH = (c.maxHeight * .42).clamp(240.0, 360.0).toDouble();
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: c.maxHeight),
+            child: Column(children: [
+              SizedBox(height: heroH, width: double.infinity, child: CustomPaint(painter: CampusPainter())),
+              Transform.translate(
+                offset: const Offset(0, -32),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                  decoration: BoxDecoration(color: Theme.of(context).scaffoldBackgroundColor, borderRadius: const BorderRadius.vertical(top: Radius.circular(28))),
+                  child: Column(children: [
+                    Transform.translate(
+                      offset: const Offset(0, -30),
+                      child: Container(
+                        width: 72,
+                        height: 72,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22), boxShadow: const [BoxShadow(color: Color(0x3310281F), blurRadius: 24, offset: Offset(0, 10))]),
+                        child: const Text('さ', style: TextStyle(color: brand, fontSize: 32, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    const Muted('SAKURA GAKUIN UNIVERSITY'),
+                    const SizedBox(height: 6),
+                    Text('学生アプリへようこそ', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 6),
+                    const Muted('学生証・時間割・大学からの連絡・相談を、ひとつのアプリで。'),
+                    const SizedBox(height: 22),
+                    SizedBox(
+                      width: double.infinity,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(gradient: brandGradient, borderRadius: BorderRadius.circular(14), boxShadow: const [BoxShadow(color: Color(0x660D5C4B), blurRadius: 16, offset: Offset(0, 8), spreadRadius: -6)]),
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: Colors.transparent, shadowColor: Colors.transparent, minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                          onPressed: () => setState(() => idp = true),
+                          child: const Text('大学アカウントでログイン', style: TextStyle(fontSize: 16)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Muted('大学のシングルサインオン（SSO）で安全にログインします'),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+        );
+      }),
     );
   }
 
@@ -275,6 +341,7 @@ class _StudentAppState extends State<StudentApp> {
               idpErr = null;
               idpPw.text = 'test';
             });
+            mockStudent.value = idpUser;
           },
           child: const Text('サインイン'),
         ),
@@ -293,6 +360,7 @@ class _StudentAppState extends State<StudentApp> {
       seen = null;
       push = null;
     });
+    mockStudent.value = null;
     if (mounted) toast(context, 'ログアウトしました。端末内の認証情報と個人データを消去しました');
   }
 
@@ -377,9 +445,7 @@ class _StudentAppState extends State<StudentApp> {
     return _page(
       'デジタル学生証',
       ListView(padding: const EdgeInsets.all(14), children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), gradient: const LinearGradient(colors: [Color(0xFF0D5C4B), Color(0xFF123D52)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+        IdCardShell(
           child: DefaultTextStyle(
             style: const TextStyle(color: Colors.white),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -389,7 +455,7 @@ class _StudentAppState extends State<StudentApp> {
                 Container(
                   width: 78,
                   height: 96,
-                  decoration: BoxDecoration(color: HSLColor.fromAHSL(1, (fnv(s.id) % 360).toDouble(), .3, .86).toColor(), borderRadius: BorderRadius.circular(10)),
+                  decoration: BoxDecoration(color: HSLColor.fromAHSL(1, (fnv(s.id) % 360).toDouble(), .3, .86).toColor(), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white70, width: 2)),
                   child: Icon(Icons.person, size: 64, color: HSLColor.fromAHSL(1, (fnv(s.id) % 360).toDouble(), .25, .55).toColor()),
                 ),
                 const SizedBox(width: 14),
@@ -400,6 +466,12 @@ class _StudentAppState extends State<StudentApp> {
                     const Text('学籍番号', style: TextStyle(fontSize: 11, color: Colors.white70)),
                     Text(s.id, style: const TextStyle(fontSize: 17, letterSpacing: 1)),
                     Text('${s.fac} ${s.year}年　有効期限 2028/03/31', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: .16), borderRadius: BorderRadius.circular(99)),
+                      child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.circle, size: 7, color: Color(0xFF7CF2C6)), SizedBox(width: 5), Text('在学中', style: TextStyle(fontSize: 11))]),
+                    ),
                   ]),
                 ),
               ]),
@@ -431,6 +503,8 @@ class _StudentAppState extends State<StudentApp> {
             ]),
           ),
         ),
+        const SizedBox(height: 14),
+        _quickActions(),
         const SizedBox(height: 14),
         _briefing(s),
         const SizedBox(height: 14),
@@ -636,16 +710,32 @@ class _StudentAppState extends State<StudentApp> {
     _scrollEnd();
   }
 
-  Widget _aiBox(List<Widget> children, {Color? color, Border? border}) {
+  Widget _aiBox(List<Widget> children, {Color? color, Border? border, String who = 'AI'}) {
     final cs = Theme.of(context).colorScheme;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8, right: 30),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(color: color ?? cs.surfaceContainerHighest, border: border, borderRadius: BorderRadius.circular(14)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10, right: 24),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Container(
+          width: 32,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), gradient: who == 'AI' ? const LinearGradient(colors: [brandLight, brand]) : null, color: who == 'AI' ? null : caution),
+          child: Text(who, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800)),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: color ?? cs.surface,
+              border: border,
+              borderRadius: const BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20), bottomRight: Radius.circular(20), bottomLeft: Radius.circular(6)),
+              boxShadow: const [BoxShadow(color: Color(0x1410281F), blurRadius: 10, offset: Offset(0, 3))],
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+          ),
+        ),
+      ]),
     );
   }
 
@@ -658,10 +748,10 @@ class _StudentAppState extends State<StudentApp> {
     final cs = Theme.of(context).colorScheme;
     final role = x['role'];
     if (role == 'u') {
-      return Align(alignment: Alignment.centerRight, child: Container(margin: const EdgeInsets.only(bottom: 8, left: 40), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: cs.primary, borderRadius: BorderRadius.circular(14)), child: Text('${x['text']}', style: TextStyle(color: cs.onPrimary))));
+      return Align(alignment: Alignment.centerRight, child: Container(margin: const EdgeInsets.only(bottom: 10, left: 48), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11), decoration: const BoxDecoration(gradient: brandGradient, borderRadius: BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20), bottomLeft: Radius.circular(20), bottomRight: Radius.circular(6))), child: Text('${x['text']}', style: const TextStyle(color: Colors.white, height: 1.6))));
     }
     if (role == 'sys') return Padding(padding: const EdgeInsets.only(bottom: 8), child: Center(child: Muted('${x['text']}')));
-    if (role == 's') return _aiBox([Text('${x['dept']}（職員）', style: const TextStyle(fontWeight: FontWeight.bold)), Text('${x['text']}')], color: caution.withValues(alpha: .12), border: Border.all(color: caution));
+    if (role == 's') return _aiBox([Text('${x['dept']}（職員）', style: const TextStyle(fontWeight: FontWeight.bold)), Text('${x['text']}')], color: caution.withValues(alpha: .12), border: Border.all(color: caution), who: '職員');
     final human = x['human'] == true, found = x['found'] == true, chat = x['kind'] == 'chat';
     final open = c['status'] == 'ai';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1194,6 +1284,38 @@ extension _More on _StudentAppState {
 
 // ---------- 差別化機能（先回り案内・気持ちチェック・校友モード・保護者共有） ----------
 extension _Diff on _StudentAppState {
+  /// よく使う機能へのショートカット
+  Widget _quickActions() {
+    final items = [
+      (Icons.calendar_month_rounded, '時間割', const Color(0xFFE3F1EC), brand, () => setState(() => tab = 1)),
+      (Icons.local_library_rounded, '図書館', const Color(0xFFE7EEFB), const Color(0xFF2C5AA0), () => setState(() => sub = const _Sub('lib'))),
+      (Icons.description_rounded, '証明書', const Color(0xFFF6EFE1), const Color(0xFF8A6116), () => setState(() => sub = const _Sub('cert'))),
+      (Icons.confirmation_number_rounded, 'クーポン', const Color(0xFFFDE9E7), const Color(0xFFC2372B), () => setState(() => sub = const _Sub('cpn'))),
+    ];
+    return Row(children: [
+      for (var i = 0; i < items.length; i++) ...[
+        if (i > 0) const SizedBox(width: 8),
+        Expanded(
+          child: Card(
+            margin: EdgeInsets.zero,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: items[i].$5,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Column(children: [
+                  IconBadge(items[i].$1, bg: items[i].$3, fg: items[i].$4),
+                  const SizedBox(height: 7),
+                  Text(items[i].$2, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ]);
+  }
+
   /// 今日のあなたへ：AIが今日気をつけることをまとめて先回りで知らせる
   List<(Color, String, VoidCallback)> _briefItems(Student s) {
     final t = st.now(), out = <(Color, String, VoidCallback)>[];
@@ -1326,9 +1448,8 @@ extension _Diff on _StudentAppState {
     return _page(
       '校友会員証',
       ListView(padding: const EdgeInsets.all(14), children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), gradient: const LinearGradient(colors: [Color(0xFF1E2A44), Color(0xFF2B3A5F), Color(0xFF6B5A2E)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+        IdCardShell(
+          colors: const [Color(0xFF1E2A44), Color(0xFF2B3A5F), Color(0xFF6B5A2E)],
           child: DefaultTextStyle(
             style: const TextStyle(color: Colors.white),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

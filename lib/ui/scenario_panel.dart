@@ -7,7 +7,8 @@ import 'common.dart';
 /// シナリオ操作パネル（REQ-UNI-024）
 /// 外部システムで起きる出来事を発生させる。本番ビルド（APP_ENV=prod）では main.dart から参照されず含まれない。
 class ScenarioPanel extends StatefulWidget {
-  const ScenarioPanel({super.key});
+  const ScenarioPanel({super.key, this.compact = false});
+  final bool compact;
   @override
   State<ScenarioPanel> createState() => _ScenarioPanelState();
 }
@@ -27,7 +28,7 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
   String bStu = testStudents.first.id, alStu = testStudents.first.id;
   String? bCourse;
 
-  Widget _box(String title, List<Widget> c) => SizedBox(width: 340, child: Section(title, c));
+  Widget _box(String title, List<Widget> c) => SizedBox(width: widget.compact ? double.infinity : 340, child: Section(title, c));
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +39,10 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
       if (readNotice == null || !sent.any((a) => a['id'] == readNotice)) readNotice = sent.isEmpty ? null : '${sent.first['id']}';
       final mails = st.col('mail').values.toList()..sort((a, b) => asInt(b['at']).compareTo(asInt(a['at'])));
       return ListView(padding: const EdgeInsets.all(16), children: [
-        Text('シナリオ操作パネル', style: Theme.of(context).textTheme.headlineSmall),
+        if (!widget.compact) ...[
+          Text('シナリオ操作パネル', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 4),
+        ],
         const Muted('外部システムで起きる出来事や日付の経過を発生させます。発生させた出来事は、本番で外部連携から受けた場合と同じ処理を通ります。本番用のビルドには含めません。'),
         const SizedBox(height: 12),
         Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.start, children: [

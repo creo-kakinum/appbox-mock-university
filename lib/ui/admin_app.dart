@@ -21,7 +21,51 @@ class _AdminAppState extends State<AdminApp> {
   final eCtl = TextEditingController(text: 'kyomu@sakura.example'), pCtl = TextEditingController(text: staffPassword), codeCtl = TextEditingController();
   List<String> lastInbox = [];
 
+  static const Map<String, IconData> _icons = {
+    'dash': Icons.dashboard_rounded,
+    'send': Icons.send_rounded,
+    'reads': Icons.done_all_rounded,
+    'survey': Icons.assignment_rounded,
+    'inbox': Icons.inbox_rounded,
+    'risk': Icons.monitor_heart_rounded,
+    'kb': Icons.menu_book_rounded,
+    'analytics': Icons.insights_rounded,
+    'csv': Icons.upload_file_rounded,
+    'audit': Icons.list_alt_rounded,
+    'users': Icons.group_rounded,
+  };
+
   Staff? get me => st.staffBy(email);
+
+  @override
+  void initState() {
+    super.initState();
+    if (mockStaff.value != null) {
+      email = mockStaff.value;
+      step = 'in';
+    }
+    mockStaff.addListener(_onMockUser);
+  }
+
+  @override
+  void dispose() {
+    mockStaff.removeListener(_onMockUser);
+    super.dispose();
+  }
+
+  /// 上の帯でロールが選ばれたら、ログイン手順なしでその職員として入る
+  void _onMockUser() {
+    final v = mockStaff.value;
+    if (v == (step == 'in' ? email : null)) return;
+    setState(() {
+      email = v;
+      step = v == null ? 'login' : 'in';
+      err = null;
+      scr = 'dash';
+      lastInbox = [];
+    });
+    if (v != null) toast(context, '${st.staffBy(v)?.role}としてログインしました');
+  }
   bool can(String k) => me != null && (rolePerms[me!.role] ?? const []).contains(k);
 
   void _id(String id) => WidgetsBinding.instance.addPostFrameCallback((_) => currentScreenId.value = id);
@@ -39,31 +83,36 @@ class _AdminAppState extends State<AdminApp> {
           ListTile(
             dense: true,
             selected: scr == s[0],
-            leading: Icon(can(s[0]) ? Icons.chevron_right : Icons.lock_outline, size: 18),
-            title: Text(s[1]),
-            trailing: s[0] == 'inbox' && can('inbox') && st.inbox(me!, openOnly: true).isNotEmpty ? Tag('${st.inbox(me!, openOnly: true).length}', color: alert) : null,
+            selectedTileColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF173A31) : const Color(0xFFE3F1EC),
+            leading: Icon(_icons[s[0]], size: 20),
+            title: Text(s[1], style: TextStyle(fontWeight: scr == s[0] ? FontWeight.w700 : FontWeight.w500, color: can(s[0]) ? null : Theme.of(context).colorScheme.onSurfaceVariant)),
+            trailing: !can(s[0]) ? const Icon(Icons.lock_outline, size: 15) : (s[0] == 'inbox' && st.inbox(me!, openOnly: true).isNotEmpty ? Tag('${st.inbox(me!, openOnly: true).length}', color: alert) : null),
             onTap: () {
               setState(() => scr = s[0]);
               if (!wide) Navigator.of(context).maybePop();
             },
           ),
       ];
-      final who = ListTile(
-        title: Text(me!.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-        subtitle: Text('${me!.role}・${me!.dept}'),
-        trailing: TextButton(onPressed: _logout, child: const Text('ログアウト')),
+      final who = Card(
+        margin: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+        child: ListTile(
+          leading: Container(width: 40, height: 40, alignment: Alignment.center, decoration: BoxDecoration(gradient: brandGradient, borderRadius: BorderRadius.circular(12)), child: Text(me!.name.substring(0, 1), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+          title: Text(me!.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: Text('${me!.role}・${me!.dept}', style: const TextStyle(fontSize: 12)),
+        ),
       );
+      final logout = ListTile(dense: true, leading: const Icon(Icons.logout, size: 20), title: const Text('ログアウト'), onTap: _logout);
       final body = can(scr) ? _screen() : _denied();
       if (wide) {
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 240, child: ListView(children: [who, const Divider(), ...menu])),
+          SizedBox(width: 248, child: ListView(padding: const EdgeInsets.symmetric(horizontal: 6), children: [who, const SizedBox(height: 4), ...menu, const Divider(), logout])),
           const VerticalDivider(width: 1),
           Expanded(child: body),
         ]);
       }
       return Scaffold(
         appBar: AppBar(title: Text(adminScreens.firstWhere((s) => s[0] == scr)[1])),
-        drawer: Drawer(child: ListView(children: [who, const Divider(), ...menu])),
+        drawer: Drawer(child: ListView(padding: const EdgeInsets.symmetric(horizontal: 6), children: [who, ...menu, const Divider(), logout])),
         body: body,
       );
     });
@@ -80,13 +129,16 @@ class _AdminAppState extends State<AdminApp> {
     lastInbox = ids.isEmpty ? ['-'] : ids;
   }
 
-  void _logout() => setState(() {
-        email = null;
-        step = 'login';
-        err = null;
-        codeCtl.clear();
-        pCtl.text = staffPassword;
-      });
+  void _logout() {
+    setState(() {
+      email = null;
+      step = 'login';
+      err = null;
+      codeCtl.clear();
+      pCtl.text = staffPassword;
+    });
+    mockStaff.value = null;
+  }
 
   // ---------- ログイン・多要素認証（REQ-UNI-012） ----------
   Widget _loginPage() {
@@ -117,6 +169,7 @@ class _AdminAppState extends State<AdminApp> {
               scr = 'dash';
               codeCtl.clear();
             });
+            mockStaff.value = email;
           },
           child: Text(step == 'setup' ? '設定して進む' : 'ログイン'),
         ),
@@ -164,22 +217,42 @@ class _AdminAppState extends State<AdminApp> {
         ),
       ]);
     }
+    final wideLogin = MediaQuery.sizeOf(context).width >= 760;
+    final brandPanel = Container(
+      padding: const EdgeInsets.all(32),
+      decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0F6450), brandDeep, navy])),
+      child: Stack(children: [
+        Positioned.fill(child: CustomPaint(painter: GuillochePainter(anchor: const Alignment(1.4, 1.4), opacity: .07))),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 52, height: 52, alignment: Alignment.center, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)), child: const Text('さ', style: TextStyle(color: brand, fontSize: 24, fontWeight: FontWeight.bold))),
+          const SizedBox(height: 20),
+          const Text('管理Webアプリ', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          const Text('$univName\n教務課・学生課・教員のための業務画面', style: TextStyle(color: Colors.white70, height: 1.6)),
+          const SizedBox(height: 24),
+          for (final t in const ['連絡の配信と既読の確認', 'AI相談の引き継ぎ対応', '規程・FAQの管理', 'つまずきの早期把握'])
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: Row(children: [const Icon(Icons.check_circle_rounded, color: Color(0xFF7CF2C6), size: 18), const SizedBox(width: 8), Text(t, style: const TextStyle(color: Colors.white))])),
+        ]),
+      ]),
+    );
+    final formPanel = Padding(
+      padding: const EdgeInsets.all(28),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Text(step == 'mfa' ? '確認コードの入力' : (step == 'setup' ? '多要素認証の設定' : 'ログイン'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 16),
+        form,
+      ]),
+    );
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: BoxConstraints(maxWidth: wideLogin ? 880 : 440),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text('管理Webアプリ', style: Theme.of(context).textTheme.headlineSmall),
-                  const Muted('$univName 教務・学生課'),
-                  const SizedBox(height: 16),
-                  form,
-                ]),
-              ),
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+              child: wideLogin ? SizedBox(height: 480, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: brandPanel), Expanded(child: SingleChildScrollView(child: formPanel))])) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [brandPanel, formPanel]),
             ),
             if (Env.isMock) const Muted('テスト用の値が入っています。ロールを選び、「次へ」→「ログイン」で入れます。'),
           ]),
@@ -229,21 +302,40 @@ class _AdminAppState extends State<AdminApp> {
     }
   }
 
-  Widget _pageList(String title, List<Widget> children) => ListView(padding: const EdgeInsets.all(20), children: [
-        Text(title, style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 12),
+  Widget _pageList(String title, List<Widget> children) => ListView(padding: const EdgeInsets.fromLTRB(24, 16, 24, 32), children: [
+        Row(children: [Expanded(child: Muted('管理Web ／ $title')), ValueListenableBuilder<int>(valueListenable: st.clock, builder: (c, v, _) => Muted('${fmtYmd(st.now())} ${fmtHm(st.now())}'))]),
+        const SizedBox(height: 4),
+        Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+        const SizedBox(height: 16),
         ...children,
       ]);
 
-  Widget _kpi(String label, String value, String sub) => SizedBox(
-        width: 220,
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Muted(label), Text(value, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w600)), Muted(sub)]),
-          ),
+  Widget _kpi(String label, String value, String sub) {
+    const map = [
+      ('既読率', Icons.done_all_rounded, Color(0xFFE3F1EC), brand),
+      ('相談', Icons.inbox_rounded, Color(0xFFFFF1DC), caution),
+      ('自己解決', Icons.insights_rounded, Color(0xFFE7EEFB), Color(0xFF2C5AA0)),
+      ('配信', Icons.send_rounded, Color(0xFFF2E9FB), Color(0xFF6B3FA0)),
+      ('要注意', Icons.monitor_heart_rounded, Color(0xFFFDE9E7), Color(0xFFC2372B)),
+      ('見守り', Icons.visibility_rounded, Color(0xFFFFF1DC), caution),
+      ('面談', Icons.groups_rounded, Color(0xFFE3F1EC), brand),
+    ];
+    final ic = map.where((m) => label.contains(m.$1)).firstOrNull;
+    return SizedBox(
+      width: 230,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Expanded(child: Muted(label)), if (ic != null) IconBadge(ic.$2, bg: ic.$3, fg: ic.$4, size: 34)]),
+            const SizedBox(height: 4),
+            Text(value, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w700, height: 1.1)),
+            Muted(sub),
+          ]),
         ),
-      );
+      ),
+    );
+  }
 
   // ---------- ダッシュボード ----------
   Widget _dash() {

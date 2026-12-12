@@ -65,40 +65,68 @@ class _RootShellState extends State<RootShell> {
     }
   }
 
+  bool scenarioOpen = false;
+
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 1100;
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= 900;
     Widget body;
     switch (mode) {
       case AppMode.student:
+      case AppMode.panel:
+        // PCではスマホの枠に入れて中央に置く
         body = wide && Env.isMock
-            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const SizedBox(width: 420, child: FittedBox(fit: BoxFit.contain, alignment: Alignment.topCenter, child: SizedBox(width: 418, height: 828, child: PhoneFrame(child: StudentApp())))),
-                const VerticalDivider(width: 1),
-                if (Env.isMock) const Expanded(child: ScenarioPanel()),
-              ])
+            ? const Center(child: FittedBox(fit: BoxFit.contain, child: SizedBox(width: 418, height: 828, child: PhoneFrame(child: StudentApp()))))
             : const StudentApp();
       case AppMode.admin:
         body = const AdminApp();
-      case AppMode.panel:
-        body = Env.isMock ? const ScenarioPanel() : const SizedBox();
       case AppMode.guide:
         body = Env.isMock ? const GuideScreen() : const SizedBox();
       case AppMode.guardian:
         body = const GuardianView();
     }
+    const names = {AppMode.student: 'student', AppMode.panel: 'student', AppMode.admin: 'admin', AppMode.guardian: 'guardian', AppMode.guide: 'guide'};
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
           if (Env.isMock)
             MockBanner(
-              mode: mode.index,
-              onMode: (i) => setState(() {
-                mode = AppMode.values[i];
+              mode: names[mode]!,
+              scenarioOpen: scenarioOpen,
+              onScenario: () => setState(() => scenarioOpen = !scenarioOpen),
+              onMode: (k) => setState(() {
+                mode = {'student': AppMode.student, 'admin': AppMode.admin, 'guardian': AppMode.guardian, 'guide': AppMode.guide}[k]!;
                 currentScreenId.value = '';
               }),
             ),
-          Expanded(child: RepaintBoundary(key: shotKey, child: body)),
+          Expanded(
+            child: Stack(children: [
+              Positioned.fill(child: RepaintBoundary(key: shotKey, child: body)),
+              // シナリオ操作パネル（上の帯の「操作」で開閉）
+              if (Env.isMock && scenarioOpen) ...[
+                Positioned.fill(child: GestureDetector(onTap: () => setState(() => scenarioOpen = false), child: Container(color: Colors.black26))),
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: 0,
+                  width: size.width < 480 ? size.width : 440,
+                  child: Material(
+                    elevation: 16,
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    child: Column(children: [
+                      ListTile(
+                        title: const Text('シナリオ操作', style: TextStyle(fontWeight: FontWeight.bold)),
+                        trailing: IconButton(icon: const Icon(Icons.close), tooltip: '閉じる', onPressed: () => setState(() => scenarioOpen = false)),
+                      ),
+                      const Divider(height: 1),
+                      const Expanded(child: ScenarioPanel(compact: true)),
+                    ]),
+                  ),
+                ),
+              ],
+            ]),
+          ),
         ]),
       ),
     );

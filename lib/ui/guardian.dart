@@ -13,15 +13,27 @@ class GuardianView extends StatefulWidget {
 }
 
 class _GuardianViewState extends State<GuardianView> {
-  String sid = testStudents[1].id;
+  String get sid => mockGuardian.value;
 
   @override
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((p) {
       final v = p.getString('guard-sid');
-      if (v != null && mounted) setState(() => sid = v);
+      if (v != null) mockGuardian.value = v;
     });
+    mockGuardian.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+    SharedPreferences.getInstance().then((p) => p.setString('guard-sid', mockGuardian.value));
+  }
+
+  @override
+  void dispose() {
+    mockGuardian.removeListener(_changed);
+    super.dispose();
   }
 
   @override
@@ -38,23 +50,8 @@ class _GuardianViewState extends State<GuardianView> {
             const Text('$univName　保護者向け', style: TextStyle(color: Colors.white70, fontSize: 12)),
             const SizedBox(height: 4),
             Text('${guardians[sid] ?? '保護者'} さま', style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: sid,
-                  items: [for (final t in testStudents) DropdownMenuItem(value: t.id, child: Text('ご家族：${t.name}'))],
-                  onChanged: (v) async {
-                    if (v == null) return;
-                    setState(() => sid = v);
-                    final p = await SharedPreferences.getInstance();
-                    await p.setString('guard-sid', v);
-                  },
-                ),
-              ),
-            ),
+            const SizedBox(height: 4),
+            Text('ご家族：${s?.name ?? ''}さん', style: const TextStyle(color: Colors.white70, fontSize: 13)),
           ]),
         ),
         const SizedBox(height: 12),
