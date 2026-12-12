@@ -129,7 +129,7 @@ Map<String, dynamic> _kb(String id, int ver, String cat, String dept, String rul
     };
 
 List<Map<String, dynamic>> notices0() => [
-      {'id': 'N0', 'type': 'notice', 'title': '定期健康診断の受診について', 'body': '4月12日〜16日に体育館で定期健康診断を実施します。全学生が対象です。日程は学部ごとに異なります。', 'important': true, 'target': <String, dynamic>{}, 'createdAt': baseTime - 26 * hourMs, 'by': '教務課'},
+      {'id': 'N0', 'type': 'notice', 'att': '健康診断の日程表.pdf', 'title': '定期健康診断の受診について', 'body': '4月12日〜16日に体育館で定期健康診断を実施します。全学生が対象です。日程は学部ごとに異なります。', 'important': true, 'target': <String, dynamic>{}, 'createdAt': baseTime - 26 * hourMs, 'by': '教務課'},
       {'id': 'N1', 'type': 'notice', 'title': '図書館の開館時間変更', 'body': '4月から平日の開館時間を21時までに延長します。', 'important': false, 'target': <String, dynamic>{}, 'createdAt': baseTime - 50 * hourMs, 'by': '教務課'},
       {'id': 'A0', 'type': 'assign', 'courseId': 'C102', 'title': '統計学入門 レポート1', 'body': '記述統計に関するレポートを提出してください。', 'src': 'Google Classroom', 'due': baseTime + 30 * hourMs, 'lmsAt': baseTime - 48 * hourMs, 'importedAt': baseTime - 48 * hourMs + 6 * minMs, 'target': {'course': 'C102'}, 'createdAt': baseTime - 48 * hourMs + 6 * minMs, 'by': 'LMS連携'},
     ];
@@ -254,3 +254,36 @@ List<Map<String, dynamic>> alumniEvents() => [
       {'id': 'E2', 't': '業界別OB・OG交流会（IT・金融）', 'd': baseTime + 18 * dayMs, 'p': 'オンライン'},
       {'id': 'E3', 't': '卒業生のためのキャリア相談会', 'd': baseTime + 25 * dayMs, 'p': '東京サテライト'},
     ];
+
+// ---------- 利用者の声から取り入れた機能のマスタ（架空） ----------
+const Map<String, List<int>> courseColors = {
+  'C101': [0xFFE3F1EC, 0xFF0D5C4B],
+  'C102': [0xFFE7EEFB, 0xFF2C5AA0],
+  'C103': [0xFFF6EFE1, 0xFF8A6116],
+  'C104': [0xFFF2E9FB, 0xFF6B3FA0],
+  'C105': [0xFFFDE9E7, 0xFFC2372B],
+  'C106': [0xFFE2F4F7, 0xFF1F7A8C],
+  'C107': [0xFFFFF1DC, 0xFF9A6400],
+  'C108': [0xFFECE9F7, 0xFF4B3F9A],
+};
+const Map<String, String> syllabus = {
+  'C101': '需要と供給、消費者行動、企業行動、市場の失敗までを扱う。評価：期末試験60%・小テスト40%。',
+  'C102': '記述統計から推測統計の基礎まで。Excelを使った演習あり。評価：レポート50%・試験50%。',
+  'C103': '民法の基本原則と総則を判例とともに学ぶ。評価：期末試験100%。',
+  'C104': 'Pythonによるデータ分析の演習。毎回の課題提出が必須。評価：課題70%・発表30%。',
+  'C105': '日常・学術場面での英語コミュニケーション。評価：参加40%・発表30%・試験30%。',
+  'C106': 'プログラミングの基礎（変数・条件分岐・繰り返し・関数）。評価：課題60%・試験40%。',
+  'C107': '自己理解とキャリア形成。外部講師の講演あり。評価：レポート100%。',
+  'C108': '専門分野の文献講読と研究発表。評価：発表・討論100%。',
+};
+const int maxAbsence = 4;
+const List<List<String>> userVoices = [
+  ['授業開始前の通知があると遅刻しにくい（UNIPA）', '授業開始10分前に教室と一緒に通知'],
+  ['バイトや部活の予定も時間割で管理したい（UNIPA・Penmark）', '個人の予定を時間割に登録し、今日の予定にも表示'],
+  ['授業ごとに未読の掲示や出欠回数を見たい（UNIPA・時間割アプリ）', '授業をタップで、未読の連絡・欠席できる残り回数・シラバス・メモ'],
+  ['ログイン画面に頻繁に戻される（UNIPA）', '一度ログインすれば、生体認証だけで開ける'],
+  ['深夜メンテナンス中は時間割や掲示が見られない（UNIPA）', 'オフラインでも最後に取得した学生証・時間割・お知らせを表示'],
+  ['添付ファイルをダウンロードしないと見られない（UNIPA）', 'PDFをアプリ内でそのまま表示'],
+  ['シャトルバスの時刻や空いている席を知りたい（各大学アプリ）', 'キャンパス画面でバス・図書館・学食・PC室の混雑と学内マップ'],
+  ['ホーム画面で時間割を見たい（Penmark・じかんわり表）', '次の授業・未読・今日の時間割のウィジェット'],
+];

@@ -66,12 +66,17 @@ class AppStore extends ChangeNotifier {
   AppStore(this.backend);
   final Backend backend;
   final AiEngine ai = AiEngine();
-  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt'];
+  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt', 'pev', 'memo'];
   final Map<String, Map<String, Doc>> d = {for (final c in cols) c: <String, Doc>{}};
   final List<Student> roster0 = buildRoster0();
   final int loadAt = DateTime.now().millisecondsSinceEpoch;
   final ValueNotifier<int> clock = ValueNotifier<int>(0);
   bool ready = false;
+  // 端末の状態（モックで再現）
+  String? currentStudent; // いま学生アプリを開いている学生
+  bool offline = false;
+  int? offlineAt;
+  bool locked = false;
   String? error;
   int _seq = 0;
   Timer? _t;
@@ -223,6 +228,7 @@ class AppStore extends ChangeNotifier {
     if (!ready) return;
     final t = now();
     escalate();
+    classReminder(t);
     // 図書館の返却期限のお知らせ
     for (final sid in loan0.keys) {
       if (!alive(sid)) continue;
@@ -964,6 +970,78 @@ class AppStore extends ChangeNotifier {
   void toggleAlumni(String sid) => put('acct', sid, {...acct(sid), 'alumni': !isAlumni(sid)});
   bool joined(String sid, String eid) => d['evt']!.containsKey('${sid}__$eid');
   void joinEvent(String sid, String eid) => put('evt', '${sid}__$eid', {'at': now()});
+
+  // ---------- 利用者の声：授業前の通知・個人の予定・メモ ----------
+  int classStart(int t, Course c) {
+    final hm = periodTimes[c.period - 1].split(':');
+    return parseDateKey(dateKey(t)) + int.parse(hm[0]) * hourMs + int.parse(hm[1]) * minMs;
+  }
+
+  void classReminder(int t) {
+    final sid = currentStudent;
+    if (sid == null || !alive(sid) || acct(sid)['remind'] == false) return;
+    final s = stu(sid);
+    if (s == null) return;
+    final d = jst(t).weekday - 1, dk = dateKey(t);
+    for (final c in courses.where((c) => c.day == d && isEnrolled(s, c))) {
+      final st0 = classStart(t, c);
+      final id = 'RM_${c.id}_${dk}_$sid';
+      final x = slotState(c, d);
+      if (t >= st0 - 10 * minMs && t < st0 && !d0Has(id) && !x.cancelled) {
+        put('notices', id, {'id': id, 'type': 'notice', 'title': 'まもなく${c.period}限「${c.name}」', 'body': '${periodTimes[c.period - 1]}から ${x.room} で始まります。', 'important': false, 'recipients': [sid], 'createdAt': t, 'by': '授業リマインド'});
+      }
+    }
+  }
+
+  bool d0Has(String id) => d['notices']!.containsKey(id);
+  List<MapEntry<String, Doc>> personalEvents(String sid) {
+    final l = d['pev']!.entries.where((e) => e.value['sid'] == sid).toList();
+    l.sort((a, b) => asInt(a.value['d']) != asInt(b.value['d']) ? asInt(a.value['d']) - asInt(b.value['d']) : '${a.value['from']}'.compareTo('${b.value['from']}'));
+    return l;
+  }
+
+  void addEvent(String sid, String title, int day, String from, String to, int color) => put('pev', uid('P'), {'sid': sid, 'title': title, 'd': day, 'from': from, 'to': to, 'col': color});
+  String memoOf(String sid, String cid) => '${d['memo']!['${sid}__$cid']?['t'] ?? ''}';
+  void saveMemo(String sid, String cid, String t) => put('memo', '${sid}__$cid', {'t': t, 'at': now()});
+  int unreadForCourse(String sid, String cid) => myNotices(sid).where((n) => (n['courseId'] == cid || asDoc(n['target'])['course'] == cid) && !isRead(n, sid)).length;
+
+  // ---------- 利用者の声：キャンパス情報 ----------
+  List<int> busTimes() {
+    final t = now(), d0 = parseDateKey(dateKey(t));
+    final out = <int>[];
+    for (var m = 7 * 60 + 40; m <= 21 * 60 && out.length < 3; m += 20) {
+      final x = d0 + m * minMs;
+      if (x >= t) out.add(x);
+    }
+    return out;
+  }
+
+  ({double lib, double caf, double pc}) crowd() {
+    final j = jst(now());
+    final h = j.hour + j.minute / 60;
+    final lib = h < 9 ? .1 : (h < 12 ? .55 : (h < 13 ? .35 : (h < 18 ? .78 : (h < 21 ? .5 : 0.0))));
+    final caf = (h >= 11.75 && h < 13.25) ? .92 : ((h >= 11 && h < 14) ? .55 : ((h >= 8 && h < 20) ? .2 : 0.0));
+    final pc = h < 9 ? .05 : (h < 18 ? .66 : (h < 21 ? .3 : 0.0));
+    return (lib: lib, caf: caf, pc: pc);
+  }
+
+  // ---------- 利用者の声：アプリの状態（オフライン・ロック） ----------
+  void setOffline(bool v) {
+    offline = v;
+    offlineAt = v ? now() : null;
+    notifyListeners();
+  }
+
+  void relaunch() {
+    final sid = currentStudent;
+    locked = sid != null && acct(sid)['bio'] == true;
+    notifyListeners();
+  }
+
+  void unlock() {
+    locked = false;
+    notifyListeners();
+  }
 
   void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});
 }

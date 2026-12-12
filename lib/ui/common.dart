@@ -350,7 +350,7 @@ class MockBanner extends StatelessWidget {
                   valueListenable: st.clock,
                   builder: (c, v, _) {
                     final d = jst(st.now());
-                    return _menu<int>('${d.month}/${d.day} ${d.hour}:${d.minute.toString().padLeft(2, '0')}', const {hourMs: '+1時間進める', 6 * hourMs: '+6時間進める', dayMs: '+1日進める', 4 * dayMs: '+4日進める', 30 * dayMs: '+30日進める'}, (ms) {
+                    return _menu<int>('${d.month}/${d.day} ${d.hour}:${d.minute.toString().padLeft(2, '0')}', const {10 * minMs: '+10分進める', 30 * minMs: '+30分進める', hourMs: '+1時間進める', 6 * hourMs: '+6時間進める', dayMs: '+1日進める', 4 * dayMs: '+4日進める', 30 * dayMs: '+30日進める'}, (ms) {
                       st.advance(ms);
                       toast(context, '模擬時刻を進めました：${fmtDt(st.now())}');
                     }, tooltip: '模擬時刻を進める');

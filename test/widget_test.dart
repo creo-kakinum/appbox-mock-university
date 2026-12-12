@@ -84,4 +84,15 @@ void main() {
     s.markRead(s.notice(id)!, 'S26E2001');
     expect(s.renotify(m, s.notice(id)!), 1);
   });
+
+  test('利用者の声：個人の予定・メモ・授業前通知・オフライン', () {
+    s.addEvent('S26E2001', 'アルバイト', 0, '18:00', '21:00', 0xFF7C5CC4);
+    expect(s.personalEvents('S26E2001').length, 1);
+    s.saveMemo('S26E2001', 'C101', '小テストあり');
+    expect(s.memoOf('S26E2001', 'C101'), '小テストあり');
+    s.setOffline(true);
+    expect(s.offline, isTrue);
+    s.setOffline(false);
+    expect(s.busTimes().length, lessThanOrEqualTo(3));
+  });
 }

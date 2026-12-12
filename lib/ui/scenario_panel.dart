@@ -50,9 +50,23 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
             ValueListenableBuilder<int>(valueListenable: st.clock, builder: (c, v, _) => Text('${fmtYmd(st.now())} ${fmtHm(st.now())}', style: const TextStyle(fontSize: 20))),
             const SizedBox(height: 6),
             Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final e in {'+1時間': hourMs, '+6時間': 6 * hourMs, '+1日': dayMs, '+4日': 4 * dayMs, '+30日': 30 * dayMs}.entries) OutlinedButton(onPressed: () => st.advance(e.value), child: Text(e.key)),
+              for (final e in {'+10分': 10 * minMs, '+30分': 30 * minMs, '+1時間': hourMs, '+6時間': 6 * hourMs, '+1日': dayMs, '+4日': 4 * dayMs, '+30日': 30 * dayMs}.entries) OutlinedButton(onPressed: () => st.advance(e.value), child: Text(e.key)),
             ]),
             Muted('課題締切24時間前の通知、規程の公開日、アカウント削除バッチ、ロック解除の確認に使います。\nシナリオ：${st.scenarioName}'),
+          ]),
+          _box('アプリの状態（利用者の声）', [
+            const Muted('アプリを開き直したときの生体認証ロックや、大学のシステムがメンテナンス中のときの表示を再現します。'),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              OutlinedButton(
+                onPressed: () {
+                  st.relaunch();
+                  toast(context, st.locked ? 'アプリを開き直しました（顔認証の画面が出ます）' : 'アプリを開き直しました。メニューの「顔認証・指紋で開く」をオンにすると認証画面が出ます');
+                },
+                child: const Text('アプリを開き直す'),
+              ),
+              FilterChip(label: Text(st.offline ? 'オフライン中' : 'オフラインにする'), selected: st.offline, onSelected: (v) => st.setOffline(v)),
+            ]),
           ]),
           _box('LMSスタブ（IF-01）', [
             Pick<String>(label: '科目', value: course, items: {for (final c in courses) c.id: '${c.name}（${c.lms}）'}, onChanged: (v) => setState(() => course = v)),

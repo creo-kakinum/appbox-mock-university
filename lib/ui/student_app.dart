@@ -136,10 +136,24 @@ class _StudentAppState extends State<StudentApp> {
 
   @override
   Widget build(BuildContext context) {
+    st.currentStudent = sid;
     return StoreBuilder(builder: (context) {
+      st.currentStudent = sid;
       _checkPush();
       return Stack(children: [
-        Positioned.fill(child: _screen(context)),
+        Positioned.fill(
+          child: Column(children: [
+            if (st.offline && sid != null)
+              Container(
+                width: double.infinity,
+                color: const Color(0xFFFFF4DC),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Text('オフライン：メンテナンス中のため、${fmtDt(st.offlineAt ?? st.now())}時点の情報を表示しています', style: const TextStyle(color: Color(0xFF7A5200), fontSize: 12)),
+              ),
+            Expanded(child: _screen(context)),
+          ]),
+        ),
+        if (st.locked && sid != null) Positioned.fill(child: _lockScreen()),
         if (push != null)
           Positioned(
             left: 8,
@@ -214,6 +228,14 @@ class _StudentAppState extends State<StudentApp> {
           return _delete();
         case 'lib':
           return _library();
+        case 'course':
+          return _course(s, sub!.id!);
+        case 'campus':
+          return _campus(s);
+        case 'widget':
+          return _widgetPreview(s);
+        case 'file':
+          return _fileViewer(sub!.id!);
         case 'cert':
           return _certs();
         case 'cpn':
@@ -517,8 +539,9 @@ class _StudentAppState extends State<StudentApp> {
         if (unread.isEmpty) const Muted('未読の重要連絡はありません。'),
         ...unread.map(_noticeTile),
         const SizedBox(height: 10),
-        const Text('今日の授業', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('今日の予定', style: TextStyle(fontWeight: FontWeight.bold)),
         ..._today(s),
+        ..._todayEvents(),
         const SizedBox(height: 10),
         _moodCard(),
       ]),
@@ -561,16 +584,26 @@ class _StudentAppState extends State<StudentApp> {
             }
             if (c == null) return Container(height: 66, margin: const EdgeInsets.all(1.5), decoration: BoxDecoration(border: Border.all(color: cs.outlineVariant), borderRadius: BorderRadius.circular(8)));
             final x = st.slotState(c, d);
-            return Container(
-              height: 66,
-              margin: const EdgeInsets.all(1.5),
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: x.cancelled ? alert.withValues(alpha: .15) : cs.primaryContainer,
-                border: x.moved ? Border.all(color: caution, width: 2) : null,
-                borderRadius: BorderRadius.circular(8),
+            final col = courseColors[c.id] ?? [0xFFE3F1EC, 0xFF0D5C4B];
+            final course = c;
+            final un = st.unreadForCourse(sid!, c.id);
+            return InkWell(
+              onTap: () => setState(() => sub = _Sub('course', course.id)),
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                height: 70,
+                margin: const EdgeInsets.all(1.5),
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: x.cancelled ? alert.withValues(alpha: .15) : Color(col[0]),
+                  border: x.moved ? Border.all(color: caution, width: 2) : null,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Stack(children: [
+                  Text('${c.name}\n${x.room}${x.cancelled ? '\n休講' : ''}', style: TextStyle(fontSize: 10, height: 1.25, color: Color(col[1]), fontWeight: FontWeight.w600, decoration: x.cancelled ? TextDecoration.lineThrough : null), overflow: TextOverflow.fade),
+                  if (un > 0) const Positioned(right: 0, top: 0, child: Icon(Icons.circle, size: 7, color: alert)),
+                ]),
               ),
-              child: Text('${c.name}\n${x.room}${x.cancelled ? '\n休講' : ''}', style: TextStyle(fontSize: 10, height: 1.25, decoration: x.cancelled ? TextDecoration.lineThrough : null), overflow: TextOverflow.fade),
             );
           }),
       ]));
@@ -581,7 +614,9 @@ class _StudentAppState extends State<StudentApp> {
       ListView(padding: const EdgeInsets.all(10), children: [
         Table(columnWidths: const {0: FixedColumnWidth(20)}, children: rows),
         const SizedBox(height: 6),
-        const Muted('黄色の枠は教室変更、赤は休講です。'),
+        const Muted('授業をタップすると詳細・メモ・欠席できる残り回数が見られます。赤い点は未読の連絡、黄色の枠は教室変更です。'),
+        const SizedBox(height: 10),
+        ..._personalSection(),
         const SizedBox(height: 10),
         ..._attSummary(s),
         const SizedBox(height: 10),
@@ -652,6 +687,18 @@ class _StudentAppState extends State<StudentApp> {
         if (n['type'] == 'assign') Text('締切：${fmtDt(asInt(n['due']))}（${n['src']}）', style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),
         Text('${n['body'] ?? ''}'),
+        if (n['att'] != null) ...[
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              onTap: () => setState(() => sub = _Sub('file', '${n['id']}')),
+              leading: Container(width: 36, height: 42, alignment: Alignment.center, decoration: BoxDecoration(color: alert, borderRadius: BorderRadius.circular(6)), child: const Text('PDF', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold))),
+              title: Text('${n['att']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('タップしてアプリ内で表示'),
+              trailing: const Icon(Icons.chevron_right),
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         if (n['important'] == true)
           r
@@ -688,6 +735,10 @@ class _StudentAppState extends State<StudentApp> {
   Future<void> _ask(String q) async {
     q = q.trim();
     if (q.isEmpty || busy) return;
+    if (st.offline) {
+      toast(context, 'オフラインのため送信できません。接続が戻ったらもう一度お試しください');
+      return;
+    }
     if (q.length > 300) {
       toast(context, '質問は300文字以内で入力してください');
       return;
@@ -946,6 +997,8 @@ class _StudentAppState extends State<StudentApp> {
           value: a['notif'] == 'granted',
           onChanged: (v) => v ? _askNotif() : st.setNotif(sid!, false),
         ),
+        ListTile(leading: const Icon(Icons.widgets_outlined), title: const Text('ホーム画面ウィジェット'), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('widget'))),
+        _settingsCard(),
         _shareCard(),
         ListTile(title: const Text('ログアウト'), onTap: _logout),
         ListTile(title: const Text('アカウントの削除', style: TextStyle(color: alert)), trailing: const Icon(Icons.chevron_right), onTap: () => setState(() => sub = const _Sub('del'))),
@@ -1144,6 +1197,10 @@ extension _More on _StudentAppState {
 
   Future<void> _certConfirm() async {
     final fee = asInt(certKinds.firstWhere((k) => k[0] == certKind)[1]) * certN;
+    if (st.offline) {
+      toast(context, 'オフラインのため申請できません。接続が戻ったらもう一度お試しください');
+      return;
+    }
     final ok = await confirm(context, '申請内容の確認', '$certKind ×$certN通\n$certMethod\n支払い：$certPay\n\n$fee円', ok: fee > 0 ? '支払って申請する' : '申請する');
     if (!ok || !mounted) return;
     showDialog<void>(context: context, barrierDismissible: false, builder: (c) => const AlertDialog(content: Row(children: [CircularProgressIndicator(), SizedBox(width: 16), Expanded(child: Text('決済しています…'))])));
@@ -1292,13 +1349,14 @@ extension _Diff on _StudentAppState {
   Widget _quickActions() {
     final items = [
       (Icons.calendar_month_rounded, '時間割', const Color(0xFFE3F1EC), brand, () => setState(() => tab = 1)),
+      (Icons.place_rounded, 'キャンパス', const Color(0xFFE2F4F7), const Color(0xFF1F7A8C), () => setState(() => sub = const _Sub('campus'))),
       (Icons.local_library_rounded, '図書館', const Color(0xFFE7EEFB), const Color(0xFF2C5AA0), () => setState(() => sub = const _Sub('lib'))),
       (Icons.description_rounded, '証明書', const Color(0xFFF6EFE1), const Color(0xFF8A6116), () => setState(() => sub = const _Sub('cert'))),
       (Icons.confirmation_number_rounded, 'クーポン', const Color(0xFFFDE9E7), const Color(0xFFC2372B), () => setState(() => sub = const _Sub('cpn'))),
     ];
     return Row(children: [
       for (var i = 0; i < items.length; i++) ...[
-        if (i > 0) const SizedBox(width: 8),
+        if (i > 0) const SizedBox(width: 6),
         Expanded(
           child: Card(
             margin: EdgeInsets.zero,
@@ -1308,9 +1366,9 @@ extension _Diff on _StudentAppState {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Column(children: [
-                  IconBadge(items[i].$1, bg: items[i].$3, fg: items[i].$4),
-                  const SizedBox(height: 7),
-                  Text(items[i].$2, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                  IconBadge(items[i].$1, bg: items[i].$3, fg: items[i].$4, size: 36),
+                  const SizedBox(height: 6),
+                  FittedBox(child: Text(items[i].$2, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
                 ]),
               ),
             ),
@@ -1499,6 +1557,356 @@ extension _Diff on _StudentAppState {
   }
 
   /// 保護者との情報共有（本人の同意制）
+  // ---------- 利用者の声：授業の詳細（出席・欠席できる残り・連絡・シラバス・メモ） ----------
+  Widget _course(Student s, String cid) {
+    final c = courses.firstWhere((x) => x.id == cid);
+    final col = courseColors[cid] ?? [0xFFE3F1EC, 0xFF0D5C4B];
+    final r = st.attStat(s, c);
+    final absent = r.n - r.a, left = (maxAbsence - absent).clamp(0, maxAbsence);
+    final ns = st.myNotices(sid!).where((n) => n['courseId'] == cid || asDoc(n['target'])['course'] == cid).toList();
+    final memo = TextEditingController(text: st.memoOf(sid!, cid));
+    Widget stat(String l, String v, {Color? color}) => Expanded(
+          child: Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Muted(l), const SizedBox(height: 4), Text(v, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color))]))),
+        );
+    return _page(
+      c.name,
+      ListView(padding: const EdgeInsets.all(14), children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(col[1]), Color(col[1]).withValues(alpha: .78)]), borderRadius: BorderRadius.circular(18)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${dayNames[c.day]}曜 ${c.period}限（${periodTimes[c.period - 1]}〜）・${c.lms}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            const SizedBox(height: 4),
+            Text(c.name, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text('${c.teacher}　${st.slotState(c, c.day).room}', style: const TextStyle(color: Colors.white)),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [stat('出席', '${r.a}/${r.n}回'), stat('欠席できる残り', '$left回', color: left <= 1 ? alert : null)]),
+        if (left <= 1) const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('欠席があと少しで上限です。単位の取得に影響する場合があります。', style: TextStyle(color: alert, fontSize: 12))),
+        const SizedBox(height: 6),
+        const Text('この授業の連絡・課題', style: TextStyle(fontWeight: FontWeight.bold)),
+        if (ns.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Muted('この授業の連絡・課題はありません。')),
+        for (final n in ns)
+          Card(
+            child: ListTile(
+              dense: true,
+              leading: Icon(n['type'] == 'assign' ? Icons.assignment_outlined : Icons.campaign_outlined, color: st.isRead(n, sid!) ? null : alert),
+              title: Text('${n['title']}', style: TextStyle(fontWeight: st.isRead(n, sid!) ? null : FontWeight.bold)),
+              subtitle: n['due'] != null ? Text('締切 ${fmtDt(asInt(n['due']))}') : null,
+              onTap: () => setState(() => sub = _Sub('notice', '${n['id']}')),
+            ),
+          ),
+        const SizedBox(height: 10),
+        const Text('シラバス（概要）', style: TextStyle(fontWeight: FontWeight.bold)),
+        Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(syllabus[cid] ?? '', style: const TextStyle(height: 1.6)))),
+        const SizedBox(height: 10),
+        const Text('授業メモ', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        TextField(controller: memo, maxLines: 4, decoration: const InputDecoration(hintText: '板書のポイント、持ち物、試験範囲など')),
+        const SizedBox(height: 8),
+        FilledButton.tonal(
+          onPressed: () {
+            st.saveMemo(sid!, cid, memo.text);
+            toast(context, 'メモを保存しました（この端末の中だけに保存されます）');
+          },
+          child: const Text('メモを保存'),
+        ),
+      ]),
+      back: true,
+    );
+  }
+
+  // ---------- 利用者の声：個人の予定 ----------
+  static const _wk = '月火水木金土日';
+  static const _pevColors = [0xFF7C5CC4, 0xFFE07A2E, 0xFF2C8C6A, 0xFFC2372B];
+  List<Widget> _personalSection() {
+    final ev = st.personalEvents(sid!);
+    return [
+      Row(children: [
+        const Expanded(child: Text('個人の予定', style: TextStyle(fontWeight: FontWeight.bold))),
+        TextButton.icon(onPressed: _addEvent, icon: const Icon(Icons.add, size: 18), label: const Text('追加')),
+      ]),
+      if (ev.isEmpty) const Muted('バイトや部活の予定を登録すると、ホームの「今日の予定」にも表示されます。'),
+      for (final e in ev)
+        Card(
+          child: ListTile(
+            dense: true,
+            leading: CircleAvatar(radius: 6, backgroundColor: Color(asInt(e.value['col'], _pevColors[0]))),
+            title: Text('${e.value['title']}'),
+            subtitle: Text('${_wk[asInt(e.value['d'])]}曜 ${e.value['from']}〜${e.value['to']}'),
+            trailing: IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: '削除',
+              onPressed: () {
+                st.del('pev', e.key);
+                toast(context, '予定を削除しました');
+              },
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Future<void> _addEvent() async {
+    final t = TextEditingController(text: 'アルバイト');
+    var day = 0, from = '18:00', to = '21:00', col = _pevColors[0];
+    final times = [for (var h = 7; h <= 22; h++) for (final m in ['00', '30']) '$h:$m'];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, ss) => AlertDialog(
+          title: const Text('個人の予定を追加'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: t, decoration: const InputDecoration(labelText: '予定名')),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int>(initialValue: day, decoration: const InputDecoration(labelText: '曜日'), items: [for (var i = 0; i < 7; i++) DropdownMenuItem(value: i, child: Text('${_wk[i]}曜'))], onChanged: (v) => ss(() => day = v ?? 0)),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: DropdownButtonFormField<String>(initialValue: from, decoration: const InputDecoration(labelText: '開始'), items: [for (final x in times) DropdownMenuItem(value: x, child: Text(x))], onChanged: (v) => ss(() => from = v ?? from))),
+                const SizedBox(width: 8),
+                Expanded(child: DropdownButtonFormField<String>(initialValue: to, decoration: const InputDecoration(labelText: '終了'), items: [for (final x in times) DropdownMenuItem(value: x, child: Text(x))], onChanged: (v) => ss(() => to = v ?? to))),
+              ]),
+              const SizedBox(height: 12),
+              Row(children: [
+                for (final c in _pevColors)
+                  GestureDetector(
+                    onTap: () => ss(() => col = c),
+                    child: Container(margin: const EdgeInsets.only(right: 10), width: 28, height: 28, decoration: BoxDecoration(color: Color(c), shape: BoxShape.circle, border: Border.all(color: col == c ? Colors.black87 : Colors.transparent, width: 3))),
+                  ),
+              ]),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('追加'))],
+        ),
+      ),
+    );
+    if (ok == true && t.text.trim().isNotEmpty && mounted) {
+      st.addEvent(sid!, t.text.trim(), day, from, to, col);
+      toast(context, '「${t.text.trim()}」を追加しました');
+    }
+  }
+
+  List<Widget> _todayEvents() {
+    final d = jst(st.now()).weekday - 1;
+    return [
+      for (final e in st.personalEvents(sid!).where((e) => asInt(e.value['d']) == d))
+        Card(
+          child: ListTile(
+            leading: Container(width: 4, height: 36, color: Color(asInt(e.value['col'], _pevColors[0]))),
+            title: Text('${e.value['title']}'),
+            subtitle: Text('${e.value['from']}〜${e.value['to']}（個人の予定）'),
+          ),
+        ),
+    ];
+  }
+
+  // ---------- 利用者の声：キャンパス（シャトルバス・混雑・学内マップ） ----------
+  Widget _campus(Student s) {
+    final bus = st.busTimes(), cr = st.crowd(), t = st.now();
+    final d = jst(t).weekday - 1;
+    final todays = courses.where((c) => c.day == d && isEnrolled(s, c) && st.classStart(t, c) + 90 * minMs > t).toList()..sort((a, b) => a.period - b.period);
+    final next = todays.isEmpty ? null : todays.first;
+    final room = next == null ? '' : st.slotState(next, d).room;
+    Widget meter(String name, double p, int cap, String unit) {
+      final free = (cap * (1 - p)).round();
+      final lab = p >= .85 ? '混雑' : (p >= .5 ? 'やや混雑' : '空いています');
+      final c = p >= .85 ? alert : (p >= .5 ? caution : brand);
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.bold))), Tag(lab, color: c)]),
+            const SizedBox(height: 6),
+            Text.rich(TextSpan(children: [TextSpan(text: '$free', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)), TextSpan(text: ' $unit空き / $cap', style: const TextStyle(fontSize: 12))])),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: p, minHeight: 6, color: c, borderRadius: BorderRadius.circular(99)),
+          ]),
+        ),
+      );
+    }
+
+    return _page(
+      'キャンパス',
+      ListView(padding: const EdgeInsets.all(14), children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF0D5C4B), Color(0xFF14806A)]), borderRadius: BorderRadius.circular(18)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('シャトルバス（駅 → キャンパス）', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            const SizedBox(height: 4),
+            if (bus.isEmpty) const Text('本日の運行は終了しました', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold))
+            else ...[
+              Text.rich(TextSpan(children: [
+                TextSpan(text: fmtHm(bus.first), style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
+                TextSpan(text: '  あと${((bus.first - t) / minMs).ceil()}分', style: const TextStyle(color: Colors.white, fontSize: 14)),
+              ])),
+              Text('次は ${bus.skip(1).map(fmtHm).join('、')}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 12),
+        Text('いまの混雑状況（${fmtHm(t)}時点）', style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        meter('図書館の座席', cr.lib, 300, '席'),
+        meter('第1学食', cr.caf, 240, '席'),
+        meter('情報棟 PC室', cr.pc, 60, '台'),
+        const SizedBox(height: 10),
+        const Text('学内マップ', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(children: [
+              AspectRatio(aspectRatio: 1.5, child: CustomPaint(painter: _MapPainter(room))),
+              const SizedBox(height: 6),
+              Text(next == null ? '今日これからの授業はありません。' : '次の授業「${next.name}」は $room（色がついている建物）です。', style: const TextStyle(fontSize: 12)),
+            ]),
+          ),
+        ),
+      ]),
+      back: true,
+    );
+  }
+
+  // ---------- 利用者の声：ホーム画面ウィジェット（プレビュー） ----------
+  Widget _widgetPreview(Student s) {
+    final t = st.now(), d = jst(t).weekday - 1;
+    final todays = courses.where((c) => c.day == d && isEnrolled(s, c)).toList()..sort((a, b) => a.period - b.period);
+    final next = todays.where((c) => st.classStart(t, c) + 90 * minMs > t).firstOrNull;
+    final unread = st.myNotices(sid!).where((n) => !st.isRead(n, sid!)).length;
+    Widget box(Widget child) => Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white.withValues(alpha: .92), borderRadius: BorderRadius.circular(18)), child: child);
+    return _page(
+      'ホーム画面ウィジェット',
+      ListView(padding: const EdgeInsets.all(14), children: [
+        const Muted('ホーム画面に置くと、アプリを開かずに次の授業や未読を確認できます（下はプレビューです）。'),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFFB9D7F0), Color(0xFFE5C7E8)], begin: Alignment.topLeft, end: Alignment.bottomRight), borderRadius: BorderRadius.circular(24)),
+          child: Column(children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('次の授業', style: TextStyle(fontSize: 11, color: brand, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text(next?.name ?? '今日はもうありません', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  if (next != null) Text('${next.period}限 ${periodTimes[next.period - 1]}\n${st.slotState(next, d).room}', style: const TextStyle(fontSize: 11)),
+                ])),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('お知らせ', style: TextStyle(fontSize: 11, color: alert, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text('$unread', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+                  Text('件の未読　${fmtHm(t)} 更新', style: const TextStyle(fontSize: 11)),
+                ])),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('今日の時間割 ${fmtMd(t)}', style: const TextStyle(fontSize: 11, color: brand, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              if (todays.isEmpty) const Text('授業はありません', style: TextStyle(fontSize: 12)),
+              for (final c in todays) Row(children: [Text('${c.period}限　', style: const TextStyle(fontSize: 12)), Expanded(child: Text(c.name, style: const TextStyle(fontSize: 12))), Text(st.slotState(c, d).room, style: const TextStyle(fontSize: 12))]),
+            ])),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('ホーム画面への置き方', style: TextStyle(fontWeight: FontWeight.bold)),
+              SizedBox(height: 6),
+              Text('1. ホーム画面の空いている所を長押し\n2. 左上の「＋」（Androidは「ウィジェット」）を押す\n3. 「学生アプリ」を選んで大きさを選ぶ', style: TextStyle(height: 1.7)),
+            ]),
+          ),
+        ),
+      ]),
+      back: true,
+    );
+  }
+
+  // ---------- 利用者の声：添付をアプリ内で表示 ----------
+  Widget _fileViewer(String nid) {
+    final n = st.notices.firstWhere((x) => x['id'] == nid, orElse: () => <String, dynamic>{});
+    const rows = [['4/12(月)', '経済学部', '9:00〜12:00'], ['4/13(火)', '法学部', '9:00〜12:00'], ['4/14(水)', '情報学部', '9:00〜12:00'], ['4/15(木)', '全学部（再受診）', '13:00〜16:00'], ['4/16(金)', '大学院・留学生', '9:00〜12:00']];
+    return Scaffold(
+      backgroundColor: const Color(0xFF2B2F2E),
+      appBar: AppBar(backgroundColor: const Color(0xFF2B2F2E), foregroundColor: Colors.white, title: Text('${n['att'] ?? ''}', style: const TextStyle(fontSize: 15)), leading: IconButton(icon: const Icon(Icons.close), tooltip: '閉じる', onPressed: () => setState(() => sub = _Sub('notice', nid)))),
+      body: InteractiveViewer(
+        maxScale: 4,
+        child: ListView(padding: const EdgeInsets.all(14), children: [
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Align(alignment: Alignment.centerRight, child: Text('2027/04/05　教務課', style: TextStyle(fontSize: 10, color: Colors.black54))),
+              const SizedBox(height: 8),
+              const Center(child: Text('2027年度 定期健康診断 日程表', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.black87))),
+              const SizedBox(height: 12),
+              Table(
+                border: TableBorder(horizontalInside: BorderSide(color: Colors.grey.shade300)),
+                children: [
+                  TableRow(decoration: BoxDecoration(color: Colors.grey.shade200), children: const [Padding(padding: EdgeInsets.all(6), child: Text('日程', style: TextStyle(fontSize: 11))), Padding(padding: EdgeInsets.all(6), child: Text('対象', style: TextStyle(fontSize: 11))), Padding(padding: EdgeInsets.all(6), child: Text('時間', style: TextStyle(fontSize: 11)))]),
+                  for (final r in rows) TableRow(children: [for (final c in r) Padding(padding: const EdgeInsets.all(6), child: Text(c, style: const TextStyle(fontSize: 11, color: Colors.black87)))]),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Text('会場：体育館　持ち物：学生証（アプリ可）・問診票', style: TextStyle(fontSize: 11, color: Colors.black87)),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          const Text('ダウンロードせずにアプリ内で表示しています。ピンチで拡大できます。', style: TextStyle(color: Colors.white70, fontSize: 11)),
+        ]),
+      ),
+    );
+  }
+
+  // ---------- 利用者の声：便利な設定（授業前通知・生体認証） ----------
+  Widget _settingsCard() {
+    final a = st.acct(sid!);
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('便利な設定', style: TextStyle(fontWeight: FontWeight.bold)),
+          SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: const Text('授業の10分前に通知'), subtitle: const Text('教室と一緒にお知らせします'), value: a['remind'] != false, onChanged: (v) => st.put('acct', sid!, {...st.acct(sid!), 'remind': v})),
+          SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: const Text('顔認証・指紋で開く'), subtitle: const Text('次回からID・パスワードの入力は不要です'), value: a['bio'] == true, onChanged: (v) => st.put('acct', sid!, {...st.acct(sid!), 'bio': v})),
+        ]),
+      ),
+    );
+  }
+
+  Widget _lockScreen() => Material(
+        child: Container(
+          decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF0D5C4B), Color(0xFF083D32)], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
+          child: InkWell(
+            onTap: () async {
+              await Future.delayed(const Duration(milliseconds: 600));
+              st.unlock();
+              if (mounted) toast(context, '顔認証でロックを解除しました');
+            },
+            child: const Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.face_retouching_natural, size: 72, color: Colors.white),
+                SizedBox(height: 14),
+                Text('学生アプリ', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                SizedBox(height: 8),
+                Text('タップして顔認証で開く', style: TextStyle(color: Colors.white70)),
+                SizedBox(height: 24),
+                Text('毎回のID・パスワード入力は不要です', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              ]),
+            ),
+          ),
+        ),
+      );
+
   Widget _shareCard() {
     final sh = asDoc(st.acct(sid!)['share']);
     return Card(
@@ -1544,4 +1952,37 @@ class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderState
             ),
         ]),
       );
+}
+
+class _MapPainter extends CustomPainter {
+  _MapPainter(this.room);
+  final String room;
+  @override
+  void paint(Canvas c, Size z) {
+    final bg = Paint()..color = const Color(0xFFEAF2EE);
+    c.drawRRect(RRect.fromRectAndRadius(Offset.zero & z, const Radius.circular(12)), bg);
+    final road = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 10;
+    c.drawLine(Offset(0, z.height * .55), Offset(z.width, z.height * .55), road);
+    c.drawLine(Offset(z.width * .5, 0), Offset(z.width * .5, z.height), road);
+    final b = <String, Rect>{
+      'A棟': Rect.fromLTWH(z.width * .06, z.height * .1, z.width * .34, z.height * .34),
+      'B棟': Rect.fromLTWH(z.width * .58, z.height * .1, z.width * .34, z.height * .34),
+      'C棟': Rect.fromLTWH(z.width * .06, z.height * .65, z.width * .26, z.height * .28),
+      '情報棟': Rect.fromLTWH(z.width * .58, z.height * .65, z.width * .2, z.height * .28),
+      '図書館': Rect.fromLTWH(z.width * .34, z.height * .65, z.width * .14, z.height * .28),
+      '学食': Rect.fromLTWH(z.width * .8, z.height * .65, z.width * .14, z.height * .28),
+    };
+    final key = room.startsWith('情報') ? '情報棟' : (room.isEmpty ? '' : '${room[0]}棟');
+    for (final e in b.entries) {
+      final hit = e.key == key;
+      c.drawRRect(RRect.fromRectAndRadius(e.value, const Radius.circular(8)), Paint()..color = hit ? const Color(0xFF0D5C4B) : const Color(0xFFC9DCD3));
+      final tp = TextPainter(text: TextSpan(text: e.key, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: hit ? Colors.white : const Color(0xFF29453B))), textDirection: TextDirection.ltr)..layout();
+      tp.paint(c, e.value.center - Offset(tp.width / 2, tp.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MapPainter o) => o.room != room;
 }
