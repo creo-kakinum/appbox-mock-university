@@ -1201,7 +1201,7 @@ class AppStore extends ChangeNotifier {
 
   // 職員：出退勤
   Doc kintai(String id) => asDoc(d['kintai']!['${id}__${dateKey(now())}']);
-  void clock(String id, String k) => put('kintai', '${id}__${dateKey(now())}', {...kintai(id), k: now()});
+  void punch(String id, String k) => put('kintai', '${id}__${dateKey(now())}', {...kintai(id), k: now()});
 
   // 教職員：施設予約
   String roomKey(String room, int day, int h) => '${room}_${dateKey(day)}_$h';

@@ -308,7 +308,7 @@ class _StaffAppState extends State<StaffApp> {
                 onPressed: k['in'] != null
                     ? null
                     : () {
-                        st.clock(id, 'in');
+                        st.punch(id, 'in');
                         toast(context, '出勤を記録しました（${fmtHm(st.now())}）');
                       },
                 child: const Text('出勤'),
@@ -320,7 +320,7 @@ class _StaffAppState extends State<StaffApp> {
                 onPressed: k['in'] == null || k['out'] != null
                     ? null
                     : () {
-                        st.clock(id, 'out');
+                        st.punch(id, 'out');
                         toast(context, '退勤を記録しました（${fmtHm(st.now())}）。お疲れさまでした');
                       },
                 child: const Text('退勤'),
