@@ -25,6 +25,9 @@ CASES = [
     ('06_guardian', '?view=guardian&user=S26E2002', PHONE),
     ('07_panel', '?view=student&user=S26E2001&panel=1', PHONE),
     ('08_student_desk', '?view=student&user=S26E2001', DESK),
+    ('09_teacher', '?view=student&user=kyoin@sakura.example', PHONE),
+    ('10_affairs', '?view=student&user=gakusei@sakura.example', PHONE),
+    ('11_staff', '?view=student&user=soumu@sakura.example', PHONE),
 ]
 
 
