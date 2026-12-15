@@ -120,10 +120,11 @@ void main() {
     final id = s.tripsOf(t.id).first.key;
     s.advance(3 * hourMs);
     s.tick();
+    expect(s.col('trip')[id]!['status'], 'req');
+    s.approveTrip(s.staffBy('dean@sakura.example')!, id);
     expect(s.col('trip')[id]!['status'], 'ok');
     s.settleTrip(id, 6500, 10500, 8000);
-    s.advance(dayMs + hourMs);
-    s.tick();
+    s.approveSettle(s.staffBy('keiri@sakura.example')!, id);
     expect(s.col('trip')[id]!['status'], 'paid');
     expect(s.fundUse(t.id, '個人研究費').used, 18920 + 10000 + 25000);
     s.kkRequest('S26J1003', 'C102', '2027-04-26', '学会発表', '発表', '（添付なし）');

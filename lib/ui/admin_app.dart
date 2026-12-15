@@ -33,6 +33,9 @@ class _AdminAppState extends State<AdminApp> {
     'csv': Icons.upload_file_rounded,
     'audit': Icons.list_alt_rounded,
     'users': Icons.group_rounded,
+    'trip': Icons.flight_takeoff_rounded,
+    'settle': Icons.receipt_long_rounded,
+    'kk': Icons.fact_check_rounded,
   };
 
   Staff? get me => st.staffBy(email);
@@ -75,6 +78,7 @@ class _AdminAppState extends State<AdminApp> {
     return StoreBuilder(builder: (context) {
       if (!st.ready) return const Center(child: CircularProgressIndicator());
       if (me == null || step != 'in') return _loginPage();
+      if (scr == 'dash' && !can('dash')) scr = rolePerms[me!.role]!.first;
       _notifyHandoff();
       _id('ADM-${scr.toUpperCase()}');
       final wide = MediaQuery.sizeOf(context).width >= 860;
@@ -297,6 +301,12 @@ class _AdminAppState extends State<AdminApp> {
         return _survey();
       case 'risk':
         return _risk();
+      case 'trip':
+        return _trips();
+      case 'settle':
+        return _settles();
+      case 'kk':
+        return _kkList();
       default:
         return _dash();
     }
@@ -993,4 +1003,207 @@ extension _AdminEsc on _AdminAppState {
 
 extension on String {
   String ifEmpty(String d) => isEmpty ? d : this;
+}
+
+// ---------- 学会出張の承認（学部長）／旅費精算・研究費（経理）／公欠の状況（教務） ----------
+extension _Research on _AdminAppState {
+  String _who(String tid) {
+    final a = appStaffBy(tid);
+    return a == null ? tid : '${a.name} ${a.title}';
+  }
+
+  Widget _trips() {
+    final l = st.tripsAll();
+    final req = l.where((e) => e.value['status'] == 'req').length;
+    return _pageList('学会出張の承認', [
+      const Muted('教員がアプリから申請した学会出張です。授業との重なり・休講の連絡・研究費の残りを確認して承認します。承認すると教員のアプリに通知が届きます。'),
+      const SizedBox(height: 12),
+      Wrap(spacing: 12, runSpacing: 12, children: [_kpi('承認待ち', '$req件', ''), _kpi('今年度の承認済み', '${l.where((e) => !['req', 'back'].contains(e.value['status'])).length}件', '')]),
+      const SizedBox(height: 12),
+      if (l.isEmpty) const Card(child: ListTile(title: Text('申請はまだありません'), subtitle: Text('表示を「スマホアプリ」にして教員（山本先生）でログインし、「研究・学会」から出張を申請すると、ここに届きます。'))),
+      for (final e in l)
+        Builder(builder: (_) {
+          final x = e.value, cf = confById('${x['cf']}'), status = '${x['status']}', c = asDoc(x['cost']);
+          final tch = appStaffBy('${x['tid']}');
+          final u = st.fundUse('${x['tid']}', '${x['fund']}');
+          final cl = tch == null ? <(Course, String)>[] : st.conflictsOf(tch, cf);
+          final cx = asList(x['cancelled']).map((v) => asList(v)).toList();
+          return Card(
+            shape: status == 'req' ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: caution)) : null,
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [Expanded(child: Text('${_who('${x['tid']}')}　${cf.name}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))), Tag(tripStatus[status]!, color: status == 'req' ? caution : (status == 'back' ? alert : null))]),
+                Muted('申請 ${fmtDt(asInt(x['at']))}・${fmtMd(cf.from)}〜${fmtMd(cf.from + (cf.days - 1) * dayMs)}・${cf.place}'),
+                const SizedBox(height: 10),
+                Wrap(spacing: 32, runSpacing: 12, children: [
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Muted('費用の見込み'), Text(yen(asInt(c['tr']) + asInt(c['ht']) + asInt(c['fee'])), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Muted('交通費 ${yen(asInt(c['tr']))}・宿泊 ${yen(asInt(c['ht']))}・参加費 ${yen(asInt(c['fee']))}')]),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Muted('財源：${x['fund']}'), Text('残り ${yen(u.left)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)), Muted('この出張を含む執行予定 ${yen(u.plan)}')]),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Muted('担当授業との重なり'),
+                    if (cl.isEmpty) const Text('なし'),
+                    for (final y in cl)
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('${y.$2.substring(5).replaceAll('-', '/')} ${y.$1.period}限 ${y.$1.name} '),
+                        cx.any((v) => v[0] == y.$1.id && v[1] == y.$2) ? const Tag('休講連絡済み') : const Tag('休講の連絡なし', color: alert),
+                      ]),
+                  ]),
+                ]),
+                if (status == 'back') Padding(padding: const EdgeInsets.only(top: 8), child: Muted('差し戻し理由：${x['backNote']}')),
+                if (x['okBy'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Muted('承認：${x['okBy']}（${fmtDt(asInt(x['okAt']))}）')),
+                if (status == 'req' && can('trip')) ...[
+                  const SizedBox(height: 12),
+                  Row(children: [
+                    FilledButton(
+                      onPressed: () {
+                        st.approveTrip(me!, e.key);
+                        toast(context, '承認しました。教員に通知しました');
+                      },
+                      child: const Text('承認する'),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(onPressed: () => _tripBack(e.key), child: const Text('差し戻す')),
+                  ]),
+                ],
+              ]),
+            ),
+          );
+        }),
+    ]);
+  }
+
+  Future<void> _tripBack(String id) async {
+    final t = TextEditingController(text: '宿泊費の根拠（宿泊先の見積）を添えて再申請してください。');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('差し戻し'),
+        content: TextField(controller: t, maxLines: 3, decoration: const InputDecoration(labelText: '差し戻す理由（教員に届きます）')),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('差し戻す'))],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (t.text.trim().isEmpty) return toast(context, '理由を入力してください');
+    st.returnTrip(me!, id, t.text.trim());
+    toast(context, '差し戻しました。教員に通知しました');
+  }
+
+  Widget _settles() {
+    final l = st.tripsAll().where((e) => ['settle', 'paid'].contains(e.value['status'])).toList();
+    final waiting = l.where((e) => e.value['status'] == 'settle').length;
+    Widget rcpt(String n, int v) => v == 0
+        ? const SizedBox()
+        : Container(
+            width: 104,
+            height: 128,
+            margin: const EdgeInsets.only(right: 8),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(color: const Color(0xFFFBFBF7), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black12), boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 6, offset: Offset(0, 2))]),
+            child: DefaultTextStyle(
+              style: const TextStyle(fontSize: 10, color: Color(0xFF333333)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('領収書', style: TextStyle(fontWeight: FontWeight.bold)), Text(n), const Divider(height: 8), Text(yen(v), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)), const Spacer(), const Text('読み取り済み', style: TextStyle(color: Colors.black45))]),
+            ),
+          );
+    return _pageList('旅費精算・研究費', [
+      const Muted('教員が領収書を撮影して申請した旅費精算です。読み取った金額と見込み額の差を確認して承認すると、振込日が決まり、研究費から執行されます。'),
+      const SizedBox(height: 12),
+      Text('精算の確認${waiting > 0 ? '（$waiting件）' : ''}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      const SizedBox(height: 8),
+      if (l.isEmpty) const Muted('精算の申請はまだありません。'),
+      for (final e in l)
+        Builder(builder: (_) {
+          final x = e.value, cf = confById('${x['cf']}'), s = asDoc(x['settle']), c = asDoc(x['cost']);
+          final est = asInt(c['tr']) + asInt(c['ht']) + asInt(c['fee']), total = asInt(s['total']), diff = total - est;
+          final paid = x['status'] == 'paid';
+          return Card(
+            shape: paid ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: caution)),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [Expanded(child: Text('${_who('${x['tid']}')}　${cf.name}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))), Tag(paid ? '振込済み・執行済み' : '確認待ち', color: paid ? null : caution)]),
+                Muted('精算の申請 ${fmtDt(asInt(x['settleAt']))}・財源 ${x['fund']}'),
+                const SizedBox(height: 10),
+                Wrap(spacing: 16, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.start, children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: [rcpt('新幹線 往復', asInt(s['tr'])), rcpt('ホテル', asInt(s['ht'])), rcpt('学会参加費', asInt(s['fee']))]),
+                  SizedBox(
+                    width: 280,
+                    child: Column(children: [
+                      ListTile(dense: true, title: const Text('見込み（申請時）'), trailing: Text(yen(est))),
+                      ListTile(dense: true, title: const Text('精算額（領収書）'), trailing: Text(yen(total), style: const TextStyle(fontWeight: FontWeight.bold))),
+                      ListTile(dense: true, title: const Text('差額'), trailing: Text('${diff > 0 ? '+' : (diff < 0 ? '-' : '')}${yen(diff.abs())}', style: TextStyle(color: diff > 0 ? alert : brand))),
+                    ]),
+                  ),
+                ]),
+                if (paid) Muted('振込日 ${fmtMd(asInt(x['paidAt']))}・承認 ${x['paidBy'] ?? ''}'),
+                if (!paid && can('settle'))
+                  Row(children: [
+                    FilledButton(
+                      onPressed: () {
+                        final pay = st.approveSettle(me!, e.key);
+                        toast(context, '承認しました。振込日 ${fmtMd(pay)}');
+                      },
+                      child: const Text('精算を承認して振込日を確定'),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () {
+                        st.returnSettle(me!, e.key);
+                        toast(context, '差し戻しました');
+                      },
+                      child: const Text('差し戻す'),
+                    ),
+                  ]),
+              ]),
+            ),
+          );
+        }),
+      const SizedBox(height: 16),
+      const Text('研究費の執行状況（2027年度）', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      const SizedBox(height: 8),
+      Card(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(columns: const [DataColumn(label: Text('教員')), DataColumn(label: Text('財源')), DataColumn(label: Text('予算'), numeric: true), DataColumn(label: Text('執行済み'), numeric: true), DataColumn(label: Text('執行予定'), numeric: true), DataColumn(label: Text('残り'), numeric: true)], rows: [
+            for (final a in appStaff.where((a) => a.role == '教員'))
+              for (final f in funds.keys)
+                DataRow(cells: [
+                  DataCell(Text('${a.name} ${a.title}')),
+                  DataCell(Text(f)),
+                  DataCell(Text(yen(funds[f]!))),
+                  DataCell(Text(yen(st.fundUse(a.id, f).used))),
+                  DataCell(Text(yen(st.fundUse(a.id, f).plan))),
+                  DataCell(Text(yen(st.fundUse(a.id, f).left), style: const TextStyle(fontWeight: FontWeight.bold))),
+                ]),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _kkList() {
+    final l = st.kkAll();
+    int cnt(String s) => l.where((e) => e.value['status'] == s).length;
+    return _pageList('公欠の申請状況', [
+      const Muted('学生がアプリから申請し、授業の担当教員が承認・却下した公欠の一覧です。承認されたものは出席として扱われています。'),
+      const SizedBox(height: 12),
+      Wrap(spacing: 12, runSpacing: 12, children: [_kpi('教員の確認待ち', '${cnt('req')}件', ''), _kpi('承認（出席扱い）', '${cnt('ok')}件', ''), _kpi('却下', '${cnt('ng')}件', '')]),
+      const SizedBox(height: 12),
+      Card(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(dataRowMaxHeight: 72, columns: const [DataColumn(label: Text('申請日')), DataColumn(label: Text('学生')), DataColumn(label: Text('授業・欠席日')), DataColumn(label: Text('理由・内容')), DataColumn(label: Text('担当教員')), DataColumn(label: Text('状態'))], rows: [
+            for (final e in l)
+              DataRow(cells: [
+                      DataCell(Text(fmtMd(asInt(e.value['at'])))),
+                      DataCell(Text('${st.stu('${e.value['sid']}')?.name ?? ''}\n${e.value['sid']}')),
+                      DataCell(Text('${courseById('${e.value['cid']}')!.name}\n${'${e.value['dk']}'.substring(5).replaceAll('-', '/')}')),
+                      DataCell(SizedBox(width: 320, child: Text('【${e.value['reason']}】${e.value['detail']}\n添付：${e.value['att'] ?? ''}'))),
+                      DataCell(Text(appStaffBy('${e.value['tid']}')?.name ?? '')),
+                      DataCell(Tag(e.value['status'] == 'req' ? '確認待ち' : (e.value['status'] == 'ok' ? '承認' : '却下'), color: e.value['status'] == 'req' ? caution : null)),
+                    ]),
+          ]),
+        ),
+      ),
+    ]);
+  }
 }

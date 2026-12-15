@@ -1254,7 +1254,7 @@ extension _Research on _StaffAppState {
                         },
                         child: const Text('発表を申し込んだ'),
                       ),
-                    if (tr != null) Tag('出張：${tripStatus[tr.value['status']]}') else FilledButton(onPressed: () => _tripDialog(cf), child: const Text('出張を申請')),
+                    if (tr != null && tr.value['status'] != 'back') Tag('出張：${tripStatus[tr.value['status']]}') else ...[if (tr != null) const Tag('差し戻し', color: alert), FilledButton(onPressed: () => _tripDialog(cf), child: Text(tr != null ? '内容を直して再申請' : '出張を申請'))],
                   ]),
                 ]),
               ),
@@ -1277,10 +1277,12 @@ extension _Research on _StaffAppState {
                   Muted('${fmtMd(asInt(x['from']))}〜${fmtMd(end)}・${cf.city}・${x['fund']}'),
                   const SizedBox(height: 4),
                   Text(status == 'paid' || status == 'settle'
-                      ? '精算額 ${yen(st.tripCost(x))}${status == 'paid' ? '（${fmtMd(asInt(x['paidAt']))}に振込）' : '（経理で確認中）'}'
+                      ? '精算額 ${yen(st.tripCost(x))}${status == 'paid' ? '（${fmtMd(asInt(x['paidAt']))}に振込）' : '（経理で確認中。管理Web（経理担当）で承認されると振込日が決まります）'}'
                       : '見込み ${yen(st.tripCost(x))}（交通費 ${yen(asInt(c['tr']))}・宿泊 ${yen(asInt(c['ht']))}・参加費 ${yen(asInt(c['fee']))}）'),
                   if (cx.isNotEmpty) Muted('休講の連絡：${cx.map((v) => '${'${v[1]}'.substring(5).replaceAll('-', '/')} ${courseById('${v[0]}')!.name}').join('、')}'),
-                  if (status == 'req') const Muted('学部長の承認待ちです（モックでは模擬時刻で2時間後に承認されます）。'),
+                  if (status == 'req') const Muted('学部長の承認待ちです。管理Web（学部長）で承認されると通知が届きます。'),
+                  if (status == 'back') Text('差し戻し理由：${x['backNote']}（上の学会から再申請できます）', style: const TextStyle(color: alert, fontSize: 13)),
+                  if (status == 'ok' && x['settleBack'] != null) Text('経理より：${x['settleBack']}', style: const TextStyle(color: alert, fontSize: 13)),
                   if (status == 'ok' && !can) Muted('出張から戻った後（${fmtMd(end + dayMs)}〜）に、領収書を撮影して精算できます。'),
                   if (can) Padding(padding: const EdgeInsets.only(top: 8), child: FilledButton(onPressed: () => _settleDialog(e.key), child: const Text('旅費を精算する'))),
                 ]),

@@ -150,6 +150,8 @@ const List<Staff> staff0 = [
   Staff('gakusei@sakura.example', '佐々木 花子', '学生課職員', '学生課', true),
   Staff('kyoin@sakura.example', '山本 准教授', '教員', '経済学部', false, ['C102', 'C103']),
   Staff('admin@sakura.example', '情報 管理者', 'システム管理者', '情報センター', true),
+  Staff('dean@sakura.example', '経済 学部長', '学部長', '経済学部', true),
+  Staff('keiri@sakura.example', '経理 次郎', '経理担当', '経理課', true),
 ];
 const String staffPassword = 'Mock#2027';
 
@@ -165,10 +167,15 @@ const List<List<String>> adminScreens = [
   ['csv', '学務データ取り込み'],
   ['audit', '操作ログ'],
   ['users', '利用者・権限・連携'],
+  ['trip', '学会出張の承認'],
+  ['settle', '旅費精算・研究費'],
+  ['kk', '公欠の申請状況'],
 ];
 
 const Map<String, List<String>> rolePerms = {
-  '教務職員': ['dash', 'send', 'reads', 'survey', 'inbox', 'risk', 'csv', 'audit'],
+  '学部長': ['trip', 'kk'],
+  '経理担当': ['settle'],
+  '教務職員': ['dash', 'send', 'reads', 'survey', 'inbox', 'risk', 'csv', 'audit', 'kk'],
   '学生課職員': ['dash', 'survey', 'inbox', 'risk', 'kb', 'analytics'],
   '教員': ['dash', 'send', 'reads', 'survey'],
   'システム管理者': ['dash', 'users', 'audit', 'csv'],
@@ -365,7 +372,7 @@ final List<({String fund, int t, String what, int amt})> fundHist0 = [
   (fund: '個人研究費', t: baseTime - 20 * dayMs, what: '専門書（統計学・計量経済学）3冊', amt: 18920),
   (fund: '個人研究費', t: baseTime - 12 * dayMs, what: '日本統計学会 年会費', amt: 10000),
 ];
-const Map<String, String> tripStatus = {'req': '承認待ち', 'ok': '承認済み', 'settle': '精算中', 'paid': '精算済み'};
+const Map<String, String> tripStatus = {'req': '承認待ち', 'ok': '承認済み', 'back': '差し戻し', 'settle': '精算中', 'paid': '精算済み'};
 String yen(num n) {
   final s = n.round().toString();
   final b = StringBuffer();

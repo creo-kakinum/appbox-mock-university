@@ -1281,7 +1281,7 @@ class AppStore extends ChangeNotifier {
   void markPresented(String tid, String cf) => put('conf', '${tid}__$cf', {'pres': true, 'at': now()});
   List<MapEntry<String, Doc>> tripsOf(String tid) => d['trip']!.entries.where((e) => e.value['tid'] == tid).toList()..sort((a, b) => asInt(a.value['from']).compareTo(asInt(b.value['from'])));
   int tripCost(Doc t) {
-    if (t['status'] == 'paid' || t['status'] == 'settle') return asInt(asDoc(t['settle'])['total']);
+    if ((t['status'] == 'paid' || t['status'] == 'settle') && t['settle'] != null) return asInt(asDoc(t['settle'])['total']);
     final c = asDoc(t['cost']);
     return asInt(c['tr']) + asInt(c['ht']) + asInt(c['fee']);
   }
@@ -1291,6 +1291,7 @@ class AppStore extends ChangeNotifier {
     var plan = 0;
     for (final e in tripsOf(tid)) {
       if (e.value['fund'] != f) continue;
+      if (e.value['status'] == 'back') continue;
       if (e.value['status'] == 'paid') {
         used += tripCost(e.value);
       } else {
@@ -1323,6 +1324,9 @@ class AppStore extends ChangeNotifier {
   }
 
   int applyTrip(AppStaff m, Conf cf, int tr, int ht, int fee, String fund, bool cancelClasses) {
+    for (final e in tripsOf(m.id).where((e) => e.value['cf'] == cf.id && e.value['status'] == 'back').toList()) {
+      del('trip', e.key);
+    }
     final cx = <List<String>>[];
     if (cancelClasses) {
       for (final x in conflictsOf(m, cf)) {
@@ -1381,18 +1385,50 @@ class AppStore extends ChangeNotifier {
         }
       }
     }
-    for (final e in d['trip']!.entries.toList()) {
-      final x = e.value, cf = confById('${x['cf']}');
-      if (x['status'] == 'req' && t >= asInt(x['at']) + 2 * hourMs) {
-        put('trip', e.key, {...x, 'status': 'ok', 'okAt': t});
-        put('notices', 'TRO_${e.key}', {'id': 'TRO_${e.key}', 'type': 'notice', 'staff': true, 'title': '学会出張が承認されました（${cf.name}）', 'body': '学部長が出張を承認しました。出張から戻ったら、アプリで領収書を撮影して旅費を精算してください。', 'important': false, 'recipients': [x['tid']], 'createdAt': t, 'by': '経済学部 学部長'});
-      }
-      if (x['status'] == 'settle' && t >= asInt(x['settleAt']) + dayMs) {
-        final pay = parseDateKey(dateKey(t + 3 * dayMs)) + 9 * hourMs;
-        put('trip', e.key, {...x, 'status': 'paid', 'paidAt': pay});
-        put('notices', 'TRP_${e.key}', {'id': 'TRP_${e.key}', 'type': 'notice', 'staff': true, 'title': '旅費の精算が完了しました（${yen(tripCost(x))}）', 'body': '${fmtMd(pay)}に給与振込口座へ振り込みます。研究費（${x['fund']}）から執行しました。', 'important': false, 'recipients': [x['tid']], 'createdAt': t, 'by': '経理課'});
-      }
-    }
+  }
+
+  // 管理Web：学部長・経理の業務
+  String _who(String tid) {
+    final a = appStaffBy(tid);
+    return a == null ? tid : '${a.name} ${a.title}';
+  }
+
+  void approveTrip(Staff m, String id) {
+    final x = d['trip']![id]!, cf = confById('${x['cf']}');
+    put('trip', id, {...x, 'status': 'ok', 'okAt': now(), 'okBy': m.name});
+    put('notices', 'TRO_$id', {'id': 'TRO_$id', 'type': 'notice', 'staff': true, 'title': '学会出張が承認されました（${cf.name}）', 'body': '${m.name}が出張を承認しました。出張から戻ったら、アプリで領収書を撮影して旅費を精算してください。', 'important': false, 'recipients': [x['tid']], 'createdAt': now(), 'by': '${m.dept} ${m.role}'});
+    audit(m.name, '学会出張の承認', '${_who('${x['tid']}')} ${cf.name}', '承認待ち', '承認済み');
+  }
+
+  void returnTrip(Staff m, String id, String note) {
+    final x = d['trip']![id]!, cf = confById('${x['cf']}');
+    put('trip', id, {...x, 'status': 'back', 'backNote': note, 'backAt': now(), 'backBy': m.name});
+    final nid = uid('N');
+    put('notices', nid, {'id': nid, 'type': 'notice', 'staff': true, 'title': '学会出張の申請が差し戻されました（${cf.name}）', 'body': note, 'important': false, 'recipients': [x['tid']], 'createdAt': now(), 'by': '${m.dept} ${m.role}'});
+    audit(m.name, '学会出張の差し戻し', '${_who('${x['tid']}')} ${cf.name}', '承認待ち', '差し戻し');
+  }
+
+  int approveSettle(Staff m, String id) {
+    final x = d['trip']![id]!, cf = confById('${x['cf']}');
+    final pay = parseDateKey(dateKey(now() + 3 * dayMs)) + 9 * hourMs;
+    put('trip', id, {...x, 'status': 'paid', 'paidAt': pay, 'paidBy': m.name});
+    put('notices', 'TRP_$id', {'id': 'TRP_$id', 'type': 'notice', 'staff': true, 'title': '旅費の精算が完了しました（${yen(tripCost(x))}）', 'body': '${fmtMd(pay)}に給与振込口座へ振り込みます。研究費（${x['fund']}）から執行しました。', 'important': false, 'recipients': [x['tid']], 'createdAt': now(), 'by': '経理課'});
+    audit(m.name, '旅費精算の承認', '${_who('${x['tid']}')} ${cf.name}', '確認待ち', yen(tripCost(x)));
+    return pay;
+  }
+
+  void returnSettle(Staff m, String id) {
+    final x = d['trip']![id]!;
+    const note = '領収書の宛名が個人名になっています。大学名の領収書で再提出してください。';
+    put('trip', id, {...x, 'status': 'ok', 'settle': null, 'settleAt': null, 'settleBack': note});
+    final nid = uid('N');
+    put('notices', nid, {'id': nid, 'type': 'notice', 'staff': true, 'title': '旅費精算の差し戻し', 'body': note, 'important': false, 'recipients': [x['tid']], 'createdAt': now(), 'by': '経理課'});
+    audit(m.name, '旅費精算の差し戻し', _who('${x['tid']}'), '確認待ち', '差し戻し');
+  }
+
+  List<MapEntry<String, Doc>> tripsAll() {
+    int rank(Doc x) => x['status'] == 'req' || x['status'] == 'settle' ? 0 : 1;
+    return d['trip']!.entries.toList()..sort((a, b) => rank(a.value) != rank(b.value) ? rank(a.value) - rank(b.value) : asInt(b.value['at']).compareTo(asInt(a.value['at'])));
   }
 
   void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});
