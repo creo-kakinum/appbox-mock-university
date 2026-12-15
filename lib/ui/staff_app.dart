@@ -58,7 +58,7 @@ class _StaffAppState extends State<StaffApp> {
   }
 
   List<(String, IconData, String)> get tabs => switch (m.role) {
-        '教員' => [('home', Icons.home_outlined, 'ホーム'), ('cls', Icons.co_present_outlined, '担当授業'), ('oh', Icons.groups_outlined, '面談'), ('nt', Icons.notifications_outlined, 'お知らせ'), ('mn', Icons.menu, 'メニュー')],
+        '教員' => [('home', Icons.home_outlined, 'ホーム'), ('cls', Icons.co_present_outlined, '担当授業'), ('oh', Icons.groups_outlined, '学生対応'), ('res', Icons.school_outlined, '研究・学会'), ('nt', Icons.notifications_outlined, 'お知らせ')],
         '学生課職員' => [('home', Icons.home_outlined, 'ホーム'), ('cons', Icons.forum_outlined, '相談対応'), ('stus', Icons.person_search_outlined, '学生'), ('nt', Icons.notifications_outlined, 'お知らせ'), ('mn', Icons.menu, 'メニュー')],
         _ => [('home', Icons.home_outlined, 'ホーム'), ('rsv', Icons.event_available_outlined, '施設予約'), ('bai', Icons.smart_toy_outlined, '業務AI'), ('nt', Icons.notifications_outlined, 'お知らせ'), ('mn', Icons.menu, 'メニュー')],
       };
@@ -84,7 +84,7 @@ class _StaffAppState extends State<StaffApp> {
     final unread = st.myNotices(id).where((n) => !st.isRead(n, id)).length;
     final badges = {
       'nt': unread,
-      'oh': st.ohList().where((e) => e.value['tid'] == id && e.value['status'] == 'req').length,
+      'oh': st.ohList().where((e) => e.value['tid'] == id && e.value['status'] == 'req').length + st.kkAll().where((e) => e.value['tid'] == id && e.value['status'] == 'req').length,
       'cons': m.role == '学生課職員' ? st.consFor(m.dept, waiting: true).length : 0,
     };
     Widget body;
@@ -94,6 +94,7 @@ class _StaffAppState extends State<StaffApp> {
         'tcourse' => _tCourse(sub!.id!),
         'scons' => _consult(sub!.id!),
         'sstu' => _student(sub!.id!),
+        'menu' => _menu(back: true),
         _ => _page('利用規約・プライバシー', const Padding(padding: EdgeInsets.all(16), child: Text('本アプリは教職員証の提示、学内の連絡、学生対応のために利用します。学生の個人情報は、学生支援の目的に限り閲覧できます。')), back: true),
       };
     } else {
@@ -105,6 +106,7 @@ class _StaffAppState extends State<StaffApp> {
         'stus' => _stuList(),
         'rsv' => _rsv(),
         'bai' => _bai(),
+        'res' => _res(),
         'nt' => _notices(),
         _ => _menu(),
       };
@@ -241,6 +243,7 @@ class _StaffAppState extends State<StaffApp> {
         if (sn.isEmpty) const Muted('新しいお知らせはありません。'),
         for (final n in sn) _noticeTile(n),
       ]),
+      actions: [if (m.role == '教員') TextButton.icon(onPressed: () => open('menu'), icon: const Icon(Icons.menu), label: const Text('メニュー'))],
     );
   }
 
@@ -370,7 +373,7 @@ class _StaffAppState extends State<StaffApp> {
     );
   }
 
-  Widget _menu() {
+  Widget _menu({bool back = false}) {
     final a = st.acct(id);
     return _page(
       'メニュー',
@@ -382,6 +385,7 @@ class _StaffAppState extends State<StaffApp> {
         ListTile(title: const Text('ログアウト'), leading: const Icon(Icons.logout), onTap: widget.onLogout),
         const Padding(padding: EdgeInsets.all(12), child: Muted('アプリ版 1.1.0（モック）')),
       ]),
+      back: back,
     );
   }
 
@@ -407,6 +411,8 @@ class _StaffAppState extends State<StaffApp> {
     final low = _low();
     final req = st.ohList().where((e) => e.value['tid'] == id && e.value['status'] == 'req').length;
     final asg = st.notices.where((n) => n['type'] == 'assign' && m.courses.contains(n['courseId']) && asInt(n['due']) > t).length;
+    final kk = st.kkAll().where((e) => e.value['tid'] == id && e.value['status'] == 'req').length;
+    final nxConf = (conferences.where((c) => c.due > t && !st.presented(id, c.id)).toList()..sort((a, b) => a.due - b.due)).firstOrNull;
     return [
       _h('今日の担当授業'),
       if (today.isEmpty)
@@ -447,7 +453,11 @@ class _StaffAppState extends State<StaffApp> {
           );
         }),
       const SizedBox(height: 12),
-      _kpis([('面談の申し込み', req, '件', 'oh', req > 0), ('出席率70%未満', low.length, '人', 'cls', low.isNotEmpty), ('受付中の課題', asg, '件', 'cls', false), ('担当授業', myCourses.length, '科目', 'cls', false)]),
+      _kpis([('面談の申し込み', req, '件', 'oh', req > 0), ('出席率70%未満', low.length, '人', 'cls', low.isNotEmpty), ('公欠の申請', kk, '件', 'oh', kk > 0), ('受付中の課題', asg, '件', 'cls', false)]),
+      if (nxConf != null) ...[
+        _h('研究・学会'),
+        Card(child: ListTile(title: Text(nxConf.name), subtitle: Text('発表申込の締切 ${fmtDt(nxConf.due)}'), trailing: Tag('あと${dur(nxConf.due - t)}', color: nxConf.due - t < 3 * dayMs ? alert : caution), onTap: () => go('res'))),
+      ],
       if (low.isNotEmpty) ...[
         _h('気になる学生（出席率70%未満）'),
         for (final x in low.take(3))
@@ -716,8 +726,10 @@ class _StaffAppState extends State<StaffApp> {
     }
 
     return _page(
-      '面談・オフィスアワー',
+      '学生対応',
       ListView(padding: const EdgeInsets.all(14), children: [
+        ..._kkSection(),
+        _h('面談・オフィスアワー'),
         Card(child: ListTile(title: const Text('オフィスアワー'), subtitle: Text('毎週水曜 12:10〜12:50・${m.room}\n学生は担当授業の画面から申し込めます。承認すると学生に通知が届きます。'))),
         _h('申し込み', req.isEmpty ? null : Tag('${req.length}件', color: caution)),
         if (req.isEmpty) const Muted('新しい申し込みはありません。'),
@@ -1124,6 +1136,272 @@ class _StaffAppState extends State<StaffApp> {
           ]),
         ),
       );
+}
+
+extension _Research on _StaffAppState {
+  // ---------- 学生の公欠 ----------
+  List<Widget> _kkSection() {
+    final l = st.kkAll().where((e) => e.value['tid'] == id).toList();
+    final req = l.where((e) => e.value['status'] == 'req').toList(), done = l.where((e) => e.value['status'] != 'req').take(3).toList();
+    Widget item(MapEntry<String, Doc> e) {
+      final k = e.value, s = st.stu('${k['sid']}');
+      final status = '${k['status']}';
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Expanded(child: Text(s?.name ?? '', style: const TextStyle(fontWeight: FontWeight.bold))), Tag(status == 'req' ? '申請中' : (status == 'ok' ? '承認' : '却下'), color: status == 'req' ? caution : null)]),
+            Muted('${s?.fac ?? ''}${s?.year ?? ''}年・${courseById('${k['cid']}')!.name}　${'${k['dk']}'.substring(5).replaceAll('-', '/')}'),
+            const SizedBox(height: 4),
+            Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [Tag('${k['reason']}'), Text('${k['detail']}')]),
+            Muted('添付：${k['att'] ?? 'なし'}'),
+            if (status == 'req') ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                FilledButton(
+                  onPressed: () {
+                    st.kkDecide(m, e.key, true);
+                    toast(context, '承認しました。学生に通知しました');
+                  },
+                  child: const Text('公欠として承認'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () {
+                    st.kkDecide(m, e.key, false);
+                    toast(context, '却下を学生に連絡しました');
+                  },
+                  child: const Text('却下'),
+                ),
+              ]),
+            ],
+          ]),
+        ),
+      );
+    }
+
+    return [
+      _h('公欠の申請', req.isEmpty ? null : Tag('${req.length}件', color: caution)),
+      const Muted('学会発表や課外活動で授業を欠席する学生からの申請です。承認すると出席として扱い、学生に通知します。'),
+      const SizedBox(height: 6),
+      if (req.isEmpty) const Muted('新しい申請はありません。'),
+      for (final e in req) item(e),
+      if (done.isNotEmpty) ...[_h('処理済み'), for (final e in done) item(e)],
+    ];
+  }
+
+  // ---------- 研究・学会 ----------
+  Widget _res() {
+    final t = st.now();
+    final hist = [
+      ...fundHist0.where((h) => h.t <= t),
+      for (final e in st.tripsOf(id).where((e) => e.value['status'] == 'paid')) (fund: '${e.value['fund']}', t: asInt(e.value['paidAt']), what: '学会出張旅費（${confById('${e.value['cf']}').name}）', amt: st.tripCost(e.value)),
+    ]..sort((a, b) => b.t - a.t);
+    return _page(
+      '研究・学会',
+      ListView(padding: const EdgeInsets.all(14), children: [
+        _h('研究費'),
+        for (final f in funds.keys)
+          Builder(builder: (_) {
+            final u = st.fundUse(id, f), tot = funds[f]!;
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [Expanded(child: Text(f, style: const TextStyle(fontWeight: FontWeight.bold))), Muted('2027年度 ${yen(tot)}')]),
+                  Text('残り ${yen(u.left)}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: SizedBox(
+                      height: 9,
+                      child: Row(children: [
+                        if (u.used > 0) Expanded(flex: u.used, child: Container(color: brand)),
+                        if (u.plan > 0) Expanded(flex: u.plan, child: Container(color: caution)),
+                        if (u.left > 0) Expanded(flex: u.left, child: Container(color: Theme.of(context).colorScheme.outlineVariant)),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Muted('執行済み ${yen(u.used)}・執行予定（出張） ${yen(u.plan)}'),
+                ]),
+              ),
+            );
+          }),
+        _h('学会の予定と締切'),
+        for (final cf in conferences)
+          Builder(builder: (_) {
+            final pres = st.presented(id, cf.id), left = cf.due - t, cl = st.conflictsOf(m, cf);
+            final tr = st.tripsOf(id).where((e) => e.value['cf'] == cf.id).firstOrNull;
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(cf.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Muted('${fmtMd(cf.from)}〜${fmtMd(cf.from + (cf.days - 1) * dayMs)}・${cf.place}・参加費 ${yen(cf.fee)}'),
+                  const SizedBox(height: 6),
+                  Wrap(runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    if (pres) const Tag('発表申込済み') else if (left > 0) ...[Text('発表申込の締切 ${fmtDt(cf.due)} '), Tag('あと${dur(left)}', color: left < 3 * dayMs ? alert : caution)] else const Tag('発表申込は締め切りました', color: Colors.grey),
+                    if (cl.isNotEmpty) Tag('授業と重なる日あり ${cl.length}コマ', color: caution),
+                  ]),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 6, children: [
+                    if (!pres && left > 0)
+                      OutlinedButton(
+                        onPressed: () {
+                          st.markPresented(id, cf.id);
+                          toast(context, '発表申込済みにしました');
+                        },
+                        child: const Text('発表を申し込んだ'),
+                      ),
+                    if (tr != null) Tag('出張：${tripStatus[tr.value['status']]}') else FilledButton(onPressed: () => _tripDialog(cf), child: const Text('出張を申請')),
+                  ]),
+                ]),
+              ),
+            );
+          }),
+        _h('学会出張'),
+        if (st.tripsOf(id).isEmpty) const Muted('申請した出張はありません。上の学会から「出張を申請」できます。'),
+        for (final e in st.tripsOf(id))
+          Builder(builder: (_) {
+            final x = e.value, cf = confById('${x['cf']}'), status = '${x['status']}';
+            final end = asInt(x['from']) + (asInt(x['days']) - 1) * dayMs;
+            final can = status == 'ok' && t >= end + dayMs - 9 * hourMs;
+            final c = asDoc(x['cost']);
+            final cx = asList(x['cancelled']).map((v) => asList(v)).toList();
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [Expanded(child: Text(cf.name, style: const TextStyle(fontWeight: FontWeight.bold))), Tag(tripStatus[status]!, color: status == 'req' || status == 'settle' ? caution : null)]),
+                  Muted('${fmtMd(asInt(x['from']))}〜${fmtMd(end)}・${cf.city}・${x['fund']}'),
+                  const SizedBox(height: 4),
+                  Text(status == 'paid' || status == 'settle'
+                      ? '精算額 ${yen(st.tripCost(x))}${status == 'paid' ? '（${fmtMd(asInt(x['paidAt']))}に振込）' : '（経理で確認中）'}'
+                      : '見込み ${yen(st.tripCost(x))}（交通費 ${yen(asInt(c['tr']))}・宿泊 ${yen(asInt(c['ht']))}・参加費 ${yen(asInt(c['fee']))}）'),
+                  if (cx.isNotEmpty) Muted('休講の連絡：${cx.map((v) => '${'${v[1]}'.substring(5).replaceAll('-', '/')} ${courseById('${v[0]}')!.name}').join('、')}'),
+                  if (status == 'req') const Muted('学部長の承認待ちです（モックでは模擬時刻で2時間後に承認されます）。'),
+                  if (status == 'ok' && !can) Muted('出張から戻った後（${fmtMd(end + dayMs)}〜）に、領収書を撮影して精算できます。'),
+                  if (can) Padding(padding: const EdgeInsets.only(top: 8), child: FilledButton(onPressed: () => _settleDialog(e.key), child: const Text('旅費を精算する'))),
+                ]),
+              ),
+            );
+          }),
+        _h('研究費の使用履歴'),
+        for (final h in hist) Card(child: ListTile(title: Text(h.what, style: const TextStyle(fontSize: 14)), subtitle: Text('${fmtMd(h.t)}・${h.fund}'), trailing: Text(yen(h.amt), style: const TextStyle(fontWeight: FontWeight.bold)))),
+      ]),
+    );
+  }
+
+  Future<void> _tripDialog(Conf cf) async {
+    final cl = st.conflictsOf(m, cf);
+    final tr = TextEditingController(text: '${fares[cf.city]}'), ht = TextEditingController(text: '${(cf.days - 1) * 12000}'), fee = TextEditingController(text: '${cf.fee}');
+    var fund = funds.keys.first;
+    var cancel = true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, ss) => AlertDialog(
+          title: const Text('学会出張の申請'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(cf.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+              Muted('${fmtMd(cf.from)}〜${fmtMd(cf.from + (cf.days - 1) * dayMs)}・${cf.place}'),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: TextField(controller: tr, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '交通費'))),
+                const SizedBox(width: 6),
+                Expanded(child: TextField(controller: ht, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '宿泊費'))),
+                const SizedBox(width: 6),
+                Expanded(child: TextField(controller: fee, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '参加費'))),
+              ]),
+              const SizedBox(height: 10),
+              Pick<String>(label: '財源', value: fund, items: {for (final f in funds.keys) f: '$f（残り ${yen(st.fundUse(id, f).left)}）'}, onChanged: (v) => ss(() => fund = v)),
+              const SizedBox(height: 10),
+              if (cl.isEmpty) const Muted('担当授業と重なる日はありません。')
+              else Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: caution.withValues(alpha: .1), borderRadius: BorderRadius.circular(12)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('授業と重なっています', style: TextStyle(fontWeight: FontWeight.bold)),
+                  for (final x in cl) Text('・${x.$2.substring(5).replaceAll('-', '/')} ${x.$1.period}限「${x.$1.name}」'),
+                  CheckboxListTile(contentPadding: EdgeInsets.zero, value: cancel, onChanged: (v) => ss(() => cancel = v ?? false), title: const Text('重なる授業を休講にして、履修者にすぐ連絡する', style: TextStyle(fontSize: 13))),
+                ]),
+              ),
+              const SizedBox(height: 6),
+              const Muted('申請は学部長に届きます。承認されると通知します。'),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('申請する'))],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    int n(TextEditingController c) => int.tryParse(c.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    final total = n(tr) + n(ht) + n(fee);
+    if (total == 0) return toast(context, '費用を入力してください');
+    if (st.fundUse(id, fund).left < total) return toast(context, '研究費の残りが足りません。財源を見直してください');
+    final k = st.applyTrip(m, cf, n(tr), n(ht), n(fee), fund, cancel && cl.isNotEmpty);
+    toast(context, k > 0 ? '出張を申請し、$kコマの休講を履修者に連絡しました' : '出張を申請しました。学部長の承認を待っています');
+  }
+
+  Future<void> _settleDialog(String tid) async {
+    final x = st.col('trip')[tid]!, cf = confById('${x['cf']}'), c = asDoc(x['cost']);
+    final tr = TextEditingController(text: '${c['tr']}'), ht = TextEditingController(text: '${c['ht']}'), fee = TextEditingController(text: '${c['fee']}');
+    var scan = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, ss) => AlertDialog(
+          title: const Text('旅費の精算'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${cf.name}　${x['fund']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: brand.withValues(alpha: .07), borderRadius: BorderRadius.circular(12)),
+                child: switch (scan) {
+                  'busy' => const Column(children: [CircularProgressIndicator(), SizedBox(height: 8), Text('領収書を読み取っています…'), Muted('金額・日付・発行者を確認しています')]),
+                  'done' => Column(children: [const Text('領収書3枚を読み取りました', style: TextStyle(fontWeight: FontWeight.bold)), Muted('新幹線 往復・ホテル${cf.days - 1}泊・学会参加費（読み取った金額を下に入れました。違っていたら直してください）')]),
+                  _ => Column(children: [
+                      FilledButton.icon(
+                        onPressed: () {
+                          ss(() => scan = 'busy');
+                          Future.delayed(const Duration(milliseconds: 1400), () {
+                            tr.text = '${asInt(c['tr']) - (fnv(tid) % 7) * 100}';
+                            ht.text = '${asInt(c['ht']) > 0 ? asInt(c['ht']) - 1500 : 0}';
+                            if (ctx.mounted) ss(() => scan = 'done');
+                          });
+                        },
+                        icon: const Icon(Icons.photo_camera_outlined),
+                        label: const Text('領収書を撮影する'),
+                      ),
+                      const SizedBox(height: 6),
+                      const Muted('撮影すると金額を自動で読み取ります（モック：撮影は行いません）'),
+                    ]),
+                },
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: TextField(controller: tr, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '交通費'))),
+                const SizedBox(width: 6),
+                Expanded(child: TextField(controller: ht, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '宿泊費'))),
+                const SizedBox(width: 6),
+                Expanded(child: TextField(controller: fee, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '参加費'))),
+              ]),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: scan == 'done' ? () => Navigator.pop(ctx, true) : null, child: const Text('精算を申請する'))],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    int n(TextEditingController c) => int.tryParse(c.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    st.settleTrip(tid, n(tr), n(ht), n(fee));
+    toast(context, '${yen(n(tr) + n(ht) + n(fee))}の精算を申請しました。経理で確認後に振り込みます');
+  }
 }
 
 class _Legend extends StatelessWidget {

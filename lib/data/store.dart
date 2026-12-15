@@ -66,7 +66,7 @@ class AppStore extends ChangeNotifier {
   AppStore(this.backend);
   final Backend backend;
   final AiEngine ai = AiEngine();
-  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt', 'pev', 'memo', 'oh', 'snote', 'kintai', 'frsv', 'safety'];
+  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt', 'pev', 'memo', 'oh', 'snote', 'kintai', 'frsv', 'safety', 'conf', 'trip', 'kk'];
   final Map<String, Map<String, Doc>> d = {for (final c in cols) c: <String, Doc>{}};
   final List<Student> roster0 = buildRoster0();
   final int loadAt = DateTime.now().millisecondsSinceEpoch;
@@ -229,6 +229,7 @@ class AppStore extends ChangeNotifier {
     final t = now();
     escalate();
     classReminder(t);
+    researchTick(t);
     // 図書館の返却期限のお知らせ
     for (final sid in loan0.keys) {
       if (!alive(sid)) continue;
@@ -1273,6 +1274,125 @@ class AppStore extends ChangeNotifier {
     }
     if (best == null) return (text: '学内の規程に根拠が見つからないため、推測ではお答えしません。総務課（内線2100）にお問い合わせください。', ref: null);
     return (text: best[1], ref: best[2]);
+  }
+
+  // ================= 教員：研究・学会 =================
+  bool presented(String tid, String cf) => asDoc(d['conf']!['${tid}__$cf'])['pres'] == true;
+  void markPresented(String tid, String cf) => put('conf', '${tid}__$cf', {'pres': true, 'at': now()});
+  List<MapEntry<String, Doc>> tripsOf(String tid) => d['trip']!.entries.where((e) => e.value['tid'] == tid).toList()..sort((a, b) => asInt(a.value['from']).compareTo(asInt(b.value['from'])));
+  int tripCost(Doc t) {
+    if (t['status'] == 'paid' || t['status'] == 'settle') return asInt(asDoc(t['settle'])['total']);
+    final c = asDoc(t['cost']);
+    return asInt(c['tr']) + asInt(c['ht']) + asInt(c['fee']);
+  }
+
+  ({int used, int plan, int left}) fundUse(String tid, String f) {
+    var used = fundHist0.where((h) => h.fund == f && h.t <= now()).fold(0, (a, h) => a + h.amt);
+    var plan = 0;
+    for (final e in tripsOf(tid)) {
+      if (e.value['fund'] != f) continue;
+      if (e.value['status'] == 'paid') {
+        used += tripCost(e.value);
+      } else {
+        plan += tripCost(e.value);
+      }
+    }
+    return (used: used, plan: plan, left: funds[f]! - used - plan);
+  }
+
+  List<(Course, String)> conflictsOf(AppStaff m, Conf cf) {
+    final out = <(Course, String)>[];
+    for (final cid in m.courses) {
+      final c = courseById(cid)!;
+      for (var i = 0; i < cf.days; i++) {
+        final day = cf.from + i * dayMs;
+        if (jst(day).weekday - 1 == c.day) out.add((c, dateKey(day)));
+      }
+    }
+    return out;
+  }
+
+  int _cancelFor(AppStaff m, Course c, String dk, String note) {
+    final day = '${int.parse(dk.substring(5, 7))}月${int.parse(dk.substring(8, 10))}日', per = '${c.period}限';
+    final r = enrolledOf(c).map((s) => s.id).toList();
+    final id = uid('N');
+    final title = '【休講】${c.name}（$day$per）';
+    put('notices', id, {'id': id, 'type': 'cancel', 'title': title, 'body': '$day$perの「${c.name}」は休講とします。$note', 'important': true, 'target': {'course': c.id}, 'courseId': c.id, 'date': dk, 'recipients': r, 'createdAt': now(), 'pushedAt': now() + 1500, 'by': m.name, 'byEmail': m.id});
+    audit(m.name, '休講の連絡（学会出張）', title, '', '${r.length}人');
+    return r.length;
+  }
+
+  int applyTrip(AppStaff m, Conf cf, int tr, int ht, int fee, String fund, bool cancelClasses) {
+    final cx = <List<String>>[];
+    if (cancelClasses) {
+      for (final x in conflictsOf(m, cf)) {
+        _cancelFor(m, x.$1, x.$2, '担当教員の学会出張のため。補講日は決まり次第お知らせします。');
+        cx.add([x.$1.id, x.$2]);
+      }
+    }
+    put('trip', uid('TR'), {'tid': m.id, 'cf': cf.id, 'from': cf.from, 'days': cf.days, 'cost': {'tr': tr, 'ht': ht, 'fee': fee}, 'fund': fund, 'status': 'req', 'at': now(), 'cancelled': cx});
+    audit(m.name, '学会出張の申請', cf.name, '', yen(tr + ht + fee));
+    return cx.length;
+  }
+
+  void settleTrip(String id, int tr, int ht, int fee) {
+    final x = d['trip']![id]!;
+    put('trip', id, {...x, 'status': 'settle', 'settle': {'tr': tr, 'ht': ht, 'fee': fee, 'total': tr + ht + fee}, 'settleAt': now()});
+  }
+
+  // 学生の公欠
+  List<MapEntry<String, Doc>> kkAll() {
+    final g = roster.where((s) => isEnrolled(s, courseById('C102')!) && !testStudents.any((t) => t.id == s.id) && s.year >= 2).toList();
+    final seed = <String, Doc>{
+      if (g.isNotEmpty) 'KK1': {'sid': g.first.id, 'cid': 'C102', 'dk': '2027-04-19', 'reason': '学会発表', 'detail': '日本統計学会 春季集会でのポスター発表（指導教員と共同）', 'att': '発表プログラム.pdf', 'status': 'req', 'tid': 'kyoin@sakura.example', 'at': baseTime - 3 * hourMs},
+    };
+    return {...seed, ...d['kk']!}.entries.toList()..sort((a, b) => asInt(b.value['at']).compareTo(asInt(a.value['at'])));
+  }
+
+  void kkRequest(String sid, String cid, String dk, String reason, String detail, String att) {
+    final tch = appStaff.firstWhere((y) => y.courses.contains(cid));
+    put('kk', uid('KK'), {'sid': sid, 'cid': cid, 'dk': dk, 'reason': reason, 'detail': detail, 'att': att, 'status': 'req', 'tid': tch.id, 'at': now()});
+    final id = uid('N');
+    put('notices', id, {'id': id, 'type': 'notice', 'staff': true, 'title': '公欠の申請があります（${stu(sid)?.name}さん）', 'body': '${courseById(cid)!.name} ${dk.substring(5).replaceAll('-', '/')}／$reason：$detail', 'important': false, 'recipients': [tch.id], 'createdAt': now(), 'by': '学生アプリ'});
+  }
+
+  void kkDecide(AppStaff m, String id, bool ok) {
+    final k = kkAll().firstWhere((e) => e.key == id).value;
+    final c = courseById('${k['cid']}')!;
+    put('kk', id, {...k, 'status': ok ? 'ok' : 'ng', 'doneAt': now()});
+    if (ok) put('att', '${k['cid']}__${k['dk']}__${k['sid']}', {'at': now(), 'kouketsu': true});
+    final nid = uid('N');
+    final day = '${k['dk']}'.substring(5).replaceAll('-', '/');
+    put('notices', nid, {
+      'id': nid, 'type': 'notice', 'personal': true,
+      'title': ok ? '公欠が承認されました（${c.name}）' : '公欠の申請について（${c.name}）',
+      'body': ok ? '$dayの「${c.name}」は公欠（出席扱い）になりました。${m.name}先生より：発表がんばってください。' : '今回の申請は公欠として認められませんでした。詳しくは${m.name}先生に確認してください。',
+      'important': false, 'recipients': [k['sid']], 'createdAt': now(), 'by': m.name,
+    });
+  }
+
+  /// 締切の通知・学部長の承認・旅費の振込（模擬時刻で進む）
+  void researchTick(int t) {
+    for (final a in appStaff.where((x) => x.role == '教員')) {
+      for (final cf in conferences) {
+        final id = 'CFD_${cf.id}_${a.id}';
+        if (t >= cf.due - 3 * dayMs && t < cf.due && !presented(a.id, cf.id) && !d['notices']!.containsKey(id)) {
+          put('notices', id, {'id': id, 'type': 'notice', 'staff': true, 'title': '【締切まで${dur(cf.due - t)}】${cf.name}の発表申込', 'body': '発表申込の締切は${fmtDt(cf.due)}です。アプリの「研究・学会」から状況を確認できます。', 'important': false, 'recipients': [a.id], 'createdAt': t, 'by': '学会スケジュール'});
+        }
+      }
+    }
+    for (final e in d['trip']!.entries.toList()) {
+      final x = e.value, cf = confById('${x['cf']}');
+      if (x['status'] == 'req' && t >= asInt(x['at']) + 2 * hourMs) {
+        put('trip', e.key, {...x, 'status': 'ok', 'okAt': t});
+        put('notices', 'TRO_${e.key}', {'id': 'TRO_${e.key}', 'type': 'notice', 'staff': true, 'title': '学会出張が承認されました（${cf.name}）', 'body': '学部長が出張を承認しました。出張から戻ったら、アプリで領収書を撮影して旅費を精算してください。', 'important': false, 'recipients': [x['tid']], 'createdAt': t, 'by': '経済学部 学部長'});
+      }
+      if (x['status'] == 'settle' && t >= asInt(x['settleAt']) + dayMs) {
+        final pay = parseDateKey(dateKey(t + 3 * dayMs)) + 9 * hourMs;
+        put('trip', e.key, {...x, 'status': 'paid', 'paidAt': pay});
+        put('notices', 'TRP_${e.key}', {'id': 'TRP_${e.key}', 'type': 'notice', 'staff': true, 'title': '旅費の精算が完了しました（${yen(tripCost(x))}）', 'body': '${fmtMd(pay)}に給与振込口座へ振り込みます。研究費（${x['fund']}）から執行しました。', 'important': false, 'recipients': [x['tid']], 'createdAt': t, 'by': '経理課'});
+      }
+    }
   }
 
   void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});

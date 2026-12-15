@@ -1618,6 +1618,7 @@ extension _Diff on _StudentAppState {
           ),
         const SizedBox(height: 10),
         ..._ohCard(c),
+        ..._kkCard(c),
         const Text('シラバス（概要）', style: TextStyle(fontWeight: FontWeight.bold)),
         Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(syllabus[cid] ?? '', style: const TextStyle(height: 1.6)))),
         const SizedBox(height: 10),
@@ -1635,6 +1636,67 @@ extension _Diff on _StudentAppState {
       ]),
       back: true,
     );
+  }
+
+  // ---------- 公欠の申請（学会発表・課外活動） ----------
+  List<Widget> _kkCard(Course c) {
+    final tch = appStaff.where((x) => x.courses.contains(c.id)).firstOrNull;
+    final mine = st.kkAll().where((e) => e.value['sid'] == sid && e.value['cid'] == c.id).toList();
+    return [
+      const Text('公欠の申請', style: TextStyle(fontWeight: FontWeight.bold)),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Muted('学会発表・大学が認める課外活動で欠席するときは、事前に申請できます。${tch != null ? '担当の${tch.name}先生に届きます。' : 'この授業は教務課の窓口で届け出てください。'}'),
+            for (final e in mine)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(children: [
+                  Tag(e.value['status'] == 'req' ? '申請中' : (e.value['status'] == 'ok' ? '承認（出席扱い）' : '却下'), color: e.value['status'] == 'req' ? caution : null),
+                  Text('${'${e.value['dk']}'.substring(5).replaceAll('-', '/')} ${e.value['reason']}'),
+                ]),
+              ),
+            if (tch != null) ...[const SizedBox(height: 8), OutlinedButton(onPressed: () => _kkRequest(c), child: const Text('公欠を申請する'))],
+          ]),
+        ),
+      ),
+      const SizedBox(height: 10),
+    ];
+  }
+
+  Future<void> _kkRequest(Course c) async {
+    final ds = st.classDates(c, 4).where((x) => st.startOn(c, x) > st.now()).toList();
+    if (ds.isEmpty) return;
+    var dk = dateKey(ds.first), reason = '学会発表';
+    var att = '';
+    final x = TextEditingController(text: '日本統計学会 春季集会でのポスター発表');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, ss) => AlertDialog(
+          title: const Text('公欠の申請'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${c.name}（${dayNames[c.day]}曜 ${c.period}限）', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              Pick<String>(label: '欠席する日', value: dk, items: {for (final d in ds) dateKey(d): fmtMd(d)}, onChanged: (v) => ss(() => dk = v)),
+              const SizedBox(height: 10),
+              Pick<String>(label: '理由', value: reason, items: const {'学会発表': '学会発表', '課外活動': '大学が認める課外活動（大会・公演）', '就職活動': '就職活動（大学が認めるもの）'}, onChanged: (v) => ss(() => reason = v)),
+              const SizedBox(height: 10),
+              TextField(controller: x, decoration: const InputDecoration(labelText: '内容')),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(onPressed: () => ss(() => att = '発表プログラム.pdf'), icon: const Icon(Icons.attach_file), label: Text(att.isEmpty ? '証明書類を添付（プログラム・案内など）' : att)),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('申請する'))],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (x.text.trim().isEmpty) return toast(context, '内容を入力してください');
+    st.kkRequest(sid!, c.id, dk, reason, x.text.trim(), att.isEmpty ? '（添付なし）' : att);
+    toast(context, '申請しました。先生が承認すると通知が届きます');
   }
 
   // ---------- 先生との面談（オフィスアワー） ----------

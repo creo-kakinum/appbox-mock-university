@@ -342,3 +342,36 @@ const List<List<String>> staffKb = [
   ['災害時の安否確認', '災害時は大学アプリの安否確認に3時間以内に回答してください。出勤できるかどうかもあわせて回答します。', '防災規程 第11条', '安否 災害 地震 台風 避難'],
 ];
 const List<String> staffKbSuggest = ['有給休暇はいつまでに申請？', '出張の精算の期限は？', '5万円以上の備品を買いたい', '在宅勤務できる日数は？'];
+
+// ---------- 教員：研究・学会 ----------
+int jstAt(String s) => DateTime.parse('${s}Z').millisecondsSinceEpoch - 9 * hourMs;
+
+class Conf {
+  final String id, name, place, city;
+  final int from, days, due, fee;
+  const Conf(this.id, this.name, this.from, this.days, this.place, this.city, this.due, this.fee);
+}
+
+final List<Conf> conferences = [
+  Conf('CF1', '日本統計学会 春季集会', jstAt('2027-04-19T00:00:00'), 2, '東京（青山キャンパス）', '東京', jstAt('2027-04-09T17:00:00'), 8000),
+  Conf('CF2', '法と経済学会 年次大会', jstAt('2027-07-03T00:00:00'), 2, '京都（オンライン併用）', '京都', jstAt('2027-05-10T17:00:00'), 6000),
+  Conf('CF3', '経済統計学会 全国研究大会', jstAt('2027-09-10T00:00:00'), 2, '札幌', '札幌', jstAt('2027-06-30T17:00:00'), 7000),
+];
+Conf confById(String id) => conferences.firstWhere((c) => c.id == id);
+const Map<String, int> fares = {'東京': 6800, '京都': 28400, '札幌': 52600};
+const Map<String, int> funds = {'個人研究費': 400000, '科研費（基盤C）': 1300000};
+final List<({String fund, int t, String what, int amt})> fundHist0 = [
+  (fund: '科研費（基盤C）', t: baseTime - 30 * dayMs, what: '統計解析ソフト ライセンス（1年）', amt: 132000),
+  (fund: '個人研究費', t: baseTime - 20 * dayMs, what: '専門書（統計学・計量経済学）3冊', amt: 18920),
+  (fund: '個人研究費', t: baseTime - 12 * dayMs, what: '日本統計学会 年会費', amt: 10000),
+];
+const Map<String, String> tripStatus = {'req': '承認待ち', 'ok': '承認済み', 'settle': '精算中', 'paid': '精算済み'};
+String yen(num n) {
+  final s = n.round().toString();
+  final b = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
+    b.write(s[i]);
+  }
+  return '¥$b';
+}

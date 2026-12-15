@@ -111,4 +111,25 @@ void main() {
     expect(s.staffAnswer('出張の精算は？', '一郎').ref, '旅費規程 第8条');
     expect(s.staffAnswer('学食のおすすめは？', '一郎').ref, isNull);
   });
+
+  test('教員：学会出張・旅費精算・公欠', () {
+    final t = appStaffBy('kyoin@sakura.example')!;
+    final cf = confById('CF1');
+    expect(s.conflictsOf(t, cf).length, 2);
+    expect(s.applyTrip(t, cf, 6800, 12000, 8000, '個人研究費', true), 2);
+    final id = s.tripsOf(t.id).first.key;
+    s.advance(3 * hourMs);
+    s.tick();
+    expect(s.col('trip')[id]!['status'], 'ok');
+    s.settleTrip(id, 6500, 10500, 8000);
+    s.advance(dayMs + hourMs);
+    s.tick();
+    expect(s.col('trip')[id]!['status'], 'paid');
+    expect(s.fundUse(t.id, '個人研究費').used, 18920 + 10000 + 25000);
+    s.kkRequest('S26J1003', 'C102', '2027-04-26', '学会発表', '発表', '（添付なし）');
+    final k = s.kkAll().firstWhere((e) => e.value['sid'] == 'S26J1003');
+    s.kkDecide(t, k.key, true);
+    expect(s.attended('C102', '2027-04-26', 'S26J1003'), isTrue);
+    expect(yen(1234567), '¥1,234,567');
+  });
 }
