@@ -292,7 +292,7 @@ class MockBanner extends StatelessWidget {
   final ValueChanged<String> onMode;
   final VoidCallback onScenario;
   final bool scenarioOpen;
-  static const views = {'student': '学生アプリ', 'admin': '管理Web', 'guardian': '保護者', 'guide': 'ガイド'};
+  static const views = {'student': 'スマホアプリ', 'admin': '管理Web', 'guardian': '保護者', 'guide': 'ガイド'};
 
   Widget _chip(String text, {bool dark = false, IconData? icon}) => Container(
         height: 28,
@@ -326,7 +326,7 @@ class MockBanner extends StatelessWidget {
             Widget? user;
             if (mode == 'student') {
               final cur = mockStudent.value;
-              user = _menu<String>(cur == null ? '未ログイン' : (st.stu(cur)?.name.split(' ').first ?? cur), {'': '未ログイン', for (final t in testStudents) t.id: '${t.name}（${t.fac.replaceAll('学部', '')}${t.year}年）'}, (v) => mockStudent.value = v.isEmpty ? null : v, tooltip: 'ユーザーを切り替える');
+              user = _menu<String>(cur == null ? '未ログイン' : (st.stu(cur)?.name.split(' ').first ?? '${appStaffBy(cur)?.role.replaceAll('職員', '')} ${appStaffBy(cur)?.name.split(' ').first}'), {'': '未ログイン', for (final t in testStudents) t.id: '学生：${t.name}（${t.fac.replaceAll('学部', '')}${t.year}年）', for (final a in appStaff) a.id: '${a.role}：${a.name}（${a.dept}）'}, (v) => mockStudent.value = v.isEmpty ? null : v, tooltip: 'ユーザーを切り替える');
             } else if (mode == 'admin') {
               final cur = mockStaff.value;
               user = _menu<String>(cur == null ? '未ログイン' : (st.staffBy(cur)?.role ?? cur), {'': '未ログイン', for (final t in st.staffList) t.email: '${t.role}：${t.name}'}, (v) => mockStaff.value = v.isEmpty ? null : v, tooltip: 'ユーザーを切り替える');

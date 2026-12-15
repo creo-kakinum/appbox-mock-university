@@ -10,6 +10,7 @@ import '../ai/ai_engine.dart';
 import '../data/store.dart';
 import '../env.dart';
 import 'common.dart';
+import 'staff_app.dart';
 
 Set<String>? _seen;
 
@@ -86,7 +87,7 @@ class _StudentAppState extends State<StudentApp> {
       seen = null;
       push = null;
     });
-    toast(context, '${st.stu(v)?.name ?? v}さんの画面に切り替えました');
+    toast(context, isStaffId(v) ? '${appStaffBy(v)?.name}さん（${appStaffBy(v)?.role}）としてログインしました' : '${st.stu(v)?.name ?? v}さんの画面に切り替えました');
   }
 
   @override
@@ -175,7 +176,7 @@ class _StudentAppState extends State<StudentApp> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        const Muted('学生アプリ・今'),
+                        const Muted('さくら学院大学・今'),
                         Text('${push!['title']}', style: const TextStyle(fontWeight: FontWeight.bold)),
                         Text('${push!['body'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
                       ]),
@@ -202,6 +203,10 @@ class _StudentAppState extends State<StudentApp> {
   Widget _screen(BuildContext context) {
     if (!st.ready) return const Center(child: CircularProgressIndicator());
     if (sid == null) return idp ? _idp() : _login();
+    if (isStaffId(sid)) {
+      _setId('STF-${appStaffBy(sid)?.role ?? ''}');
+      return StaffApp(key: ValueKey(sid), id: sid!, onLogout: _logout);
+    }
     final s = st.stu(sid);
     if (s == null || !st.alive(sid!)) {
       _setId('STU-DELETED');
@@ -305,9 +310,9 @@ class _StudentAppState extends State<StudentApp> {
                     ),
                     const Muted('SAKURA GAKUIN UNIVERSITY'),
                     const SizedBox(height: 6),
-                    Text('学生アプリへようこそ', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                    Text('さくら学院大学アプリ', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
                     const SizedBox(height: 6),
-                    const Muted('学生証・時間割・大学からの連絡・相談を、ひとつのアプリで。'),
+                    const Muted('学生も教職員も、ひとつのアプリで。ログインした人に合わせて使える機能が変わります。'),
                     const SizedBox(height: 22),
                     SizedBox(
                       width: double.infinity,
@@ -333,16 +338,28 @@ class _StudentAppState extends State<StudentApp> {
   }
 
   String idpUser = testStudents.first.id;
+  String idpRole = '学生';
   final idpPw = TextEditingController(text: 'test');
   String? idpErr;
   Widget _idp() {
     _setId('STU-LOGIN-SSO');
+    final accts = idpRole == '学生' ? {for (final s in testStudents) s.id: '${s.id} ${s.name}（${s.fac}${s.year}年）'} : {for (final a in appStaff.where((x) => x.role == idpRole)) a.id: '${a.name}（${a.dept}・${a.title}）'};
+    if (!accts.containsKey(idpUser)) idpUser = accts.keys.first;
     return _page(
       '認証基盤（模擬SSO）',
       ListView(padding: const EdgeInsets.all(16), children: [
-        const Muted('テスト用アカウント（架空）を選んでください。パスワードは test です。'),
+        const Muted('どなたでログインしますか？ ログインした人の役割に合わせて、使える機能が変わります。'),
         const SizedBox(height: 12),
-        Pick<String>(label: 'アカウント', value: idpUser, items: {for (final s in testStudents) s.id: '${s.id} ${s.name}（${s.fac}${s.year}年）'}, onChanged: (v) => setState(() => idpUser = v)),
+        SegmentedButton<String>(
+          segments: [for (final r in loginRoles) ButtonSegment(value: r, label: FittedBox(child: Text(r)))],
+          selected: {idpRole},
+          showSelectedIcon: false,
+          onSelectionChanged: (v) => setState(() => idpRole = v.first),
+        ),
+        const SizedBox(height: 8),
+        Muted('使える機能：${roleFeatures[idpRole]}'),
+        const SizedBox(height: 12),
+        Pick<String>(label: 'アカウント（テスト用・架空）', value: idpUser, items: accts, onChanged: (v) => setState(() => idpUser = v)),
         const SizedBox(height: 12),
         TextField(controller: idpPw, obscureText: true, decoration: InputDecoration(labelText: 'パスワード', errorText: idpErr)),
         const SizedBox(height: 12),
@@ -358,7 +375,8 @@ class _StudentAppState extends State<StudentApp> {
             }
             final p = await SharedPreferences.getInstance();
             await p.setString('stu-sid', idpUser);
-            st.put('acct', idpUser, {...st.acct(idpUser), 'loginAt': st.now()});
+            final a0 = st.acct(idpUser);
+            st.put('acct', idpUser, {...a0, 'loginAt': st.now(), if (isStaffId(idpUser)) 'consentVer': st.termsVer, if (isStaffId(idpUser)) 'notif': a0['notif'] ?? 'granted'});
             setState(() {
               sid = idpUser;
               idp = false;
@@ -1599,6 +1617,7 @@ extension _Diff on _StudentAppState {
             ),
           ),
         const SizedBox(height: 10),
+        ..._ohCard(c),
         const Text('シラバス（概要）', style: TextStyle(fontWeight: FontWeight.bold)),
         Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(syllabus[cid] ?? '', style: const TextStyle(height: 1.6)))),
         const SizedBox(height: 10),
@@ -1616,6 +1635,64 @@ extension _Diff on _StudentAppState {
       ]),
       back: true,
     );
+  }
+
+  // ---------- 先生との面談（オフィスアワー） ----------
+  List<Widget> _ohCard(Course c) {
+    final tch = appStaff.where((x) => x.courses.contains(c.id)).firstOrNull;
+    if (tch == null) return [];
+    final mine = st.ohList().where((e) => e.value['sid'] == sid && e.value['cid'] == c.id).toList();
+    return [
+      const Text('先生との面談', style: TextStyle(fontWeight: FontWeight.bold)),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Muted('${tch.name} ${tch.title}のオフィスアワー：毎週水曜 12:10〜12:50（${tch.room}）'),
+            for (final e in mine)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(children: [
+                  Tag(e.value['status'] == 'req' ? '返事待ち' : (e.value['status'] == 'ok' ? '確定' : 'お断り'), color: e.value['status'] == 'req' ? caution : null),
+                  Text(fmtDt(asInt(e.value['at']))),
+                ]),
+              ),
+            const SizedBox(height: 8),
+            FilledButton.tonal(onPressed: () => _ohRequest(c, tch), child: const Text('面談を申し込む')),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 10),
+    ];
+  }
+
+  Future<void> _ohRequest(Course c, AppStaff tch) async {
+    final slots = st.ohSlots();
+    var at = slots.first;
+    final x = TextEditingController(text: 'レポートの進め方について相談したいです。');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, ss) => AlertDialog(
+          title: const Text('面談を申し込む'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Muted('${tch.name} ${tch.title}（${c.name}）'),
+            const SizedBox(height: 10),
+            Pick<int>(label: '希望日時（20分）', value: at, items: {for (final t in slots) t: fmtDt(t)}, onChanged: (v) => ss(() => at = v)),
+            const SizedBox(height: 10),
+            TextField(controller: x, maxLines: 3, decoration: const InputDecoration(labelText: '相談したいこと')),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('申し込む'))],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (x.text.trim().isEmpty) {
+      toast(context, '相談したいことを入力してください');
+      return;
+    }
+    st.ohRequest(sid!, c.id, at, x.text.trim());
+    toast(context, '申し込みました。先生が承認すると通知が届きます');
   }
 
   // ---------- 利用者の声：個人の予定 ----------
@@ -1896,7 +1973,7 @@ extension _Diff on _StudentAppState {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.face_retouching_natural, size: 72, color: Colors.white),
                 SizedBox(height: 14),
-                Text('学生アプリ', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                Text('さくら学院大学アプリ', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
                 SizedBox(height: 8),
                 Text('タップして顔認証で開く', style: TextStyle(color: Colors.white70)),
                 SizedBox(height: 24),

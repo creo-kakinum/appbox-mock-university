@@ -54,6 +54,28 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
             ]),
             Muted('課題締切24時間前の通知、規程の公開日、アカウント削除バッチ、ロック解除の確認に使います。\nシナリオ：${st.scenarioName}'),
           ]),
+          _box('教職員アプリ（役割ごとの機能）', [
+            const Muted('ログイン画面で「教員」「学生課職員」「教職員」を選ぶか、上の帯の利用者で教職員を選ぶと、それぞれの機能に切り替わります。'),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              FilledButton.tonal(
+                onPressed: () {
+                  st.startSafety('【訓練】震度5強の地震を想定した安否確認');
+                  toast(context, '教職員に安否確認を発信しました');
+                },
+                child: const Text('教職員に安否確認を発信'),
+              ),
+              if (st.safetyNow != null) OutlinedButton(onPressed: st.endSafety, child: const Text('安否確認を終了')),
+              OutlinedButton(
+                onPressed: () {
+                  final n = st.simulateOhRequest();
+                  toast(context, '$nさんから面談の申し込みが届きました');
+                },
+                child: const Text('学生から先生への面談申し込みを発生'),
+              ),
+            ]),
+            if (st.safetyLast != null) Muted('${st.safetyNow == null ? '終了済み' : '受付中'}：回答 ${st.safetyAnswers().length}/${appStaff.length}人 ${st.safetyAnswers().map((a) => '${a['name']}（${a['st']}）').join('、')}'),
+          ]),
           _box('アプリの状態（利用者の声）', [
             const Muted('アプリを開き直したときの生体認証ロックや、大学のシステムがメンテナンス中のときの表示を再現します。'),
             const SizedBox(height: 6),

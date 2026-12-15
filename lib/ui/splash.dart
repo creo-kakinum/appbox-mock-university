@@ -55,7 +55,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                 const SizedBox(height: 16),
                 const Text('さくら学院大学', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 1)),
                 const SizedBox(height: 6),
-                const Text('学生アプリ', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text('学生・教職員アプリ', style: TextStyle(color: Colors.white70, fontSize: 13)),
                 const SizedBox(height: 22),
                 SizedBox(
                   width: 120,

@@ -95,4 +95,20 @@ void main() {
     s.setOffline(false);
     expect(s.busTimes().length, lessThanOrEqualTo(3));
   });
+
+  test('教職員：休講連絡・面談・安否確認・業務AI', () {
+    final t = appStaffBy('kyoin@sakura.example')!;
+    final n = s.teacherChange(t, courseById('C103')!, 'cancel', dateKey(s.now()), null, '');
+    expect(n, greaterThan(0));
+    expect(s.slotState(courseById('C103')!, 1).cancelled, isTrue);
+    s.ohRequest('S26E2001', 'C102', s.ohSlots().first, '相談');
+    final req = s.ohList().where((e) => e.value['sid'] == 'S26E2001').first;
+    s.ohDecide(t, req.key, true);
+    expect(s.ohList().firstWhere((e) => e.key == req.key).value['status'], 'ok');
+    s.startSafety('訓練');
+    s.answerSafety(appStaffBy('soumu@sakura.example')!, '無事', 'できる');
+    expect(s.safetyAnswers().length, 1);
+    expect(s.staffAnswer('出張の精算は？', '一郎').ref, '旅費規程 第8条');
+    expect(s.staffAnswer('学食のおすすめは？', '一郎').ref, isNull);
+  });
 }

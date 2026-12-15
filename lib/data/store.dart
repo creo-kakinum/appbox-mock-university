@@ -66,7 +66,7 @@ class AppStore extends ChangeNotifier {
   AppStore(this.backend);
   final Backend backend;
   final AiEngine ai = AiEngine();
-  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt', 'pev', 'memo'];
+  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt', 'pev', 'memo', 'oh', 'snote', 'kintai', 'frsv', 'safety'];
   final Map<String, Map<String, Doc>> d = {for (final c in cols) c: <String, Doc>{}};
   final List<Student> roster0 = buildRoster0();
   final int loadAt = DateTime.now().millisecondsSinceEpoch;
@@ -1041,6 +1041,238 @@ class AppStore extends ChangeNotifier {
   void bioUnlock() {
     locked = false;
     notifyListeners();
+  }
+
+  // ================= 教職員向けアプリ =================
+  Staff asStaff(AppStaff m) => Staff(m.id, m.name, m.role, m.dept, true, m.courses);
+  List<Student> enrolledOf(Course c) => roster.where((s) => alive(s.id) && isEnrolled(s, c)).toList();
+  int startOn(Course c, int day) {
+    final hm = periodTimes[c.period - 1].split(':');
+    return parseDateKey(dateKey(day)) + int.parse(hm[0]) * hourMs + int.parse(hm[1]) * minMs;
+  }
+
+  List<int> classDates(Course c, int n) {
+    final out = <int>[];
+    final t0 = parseDateKey(dateKey(now()));
+    for (var i = 0; out.length < n && i < 30; i++) {
+      final d = t0 + i * dayMs;
+      if (jst(d).weekday - 1 == c.day) out.add(d);
+    }
+    return out;
+  }
+
+  /// 授業中の出席（テスト用の学生は実際の操作だけ、それ以外は開始前後で徐々に増える）
+  bool liveAtt(Student s, Course c, String dk) {
+    if (attended(c.id, dk, s.id)) return true;
+    if (testStudents.any((t) => t.id == s.id)) return false;
+    final st0 = startOn(c, parseDateKey(dk));
+    final f = ((now() - (st0 - 5 * minMs)) / (20 * minMs)).clamp(0.0, 1.0);
+    return fnv('${s.id}${dk}sa') % 100 < f * 88;
+  }
+
+  // 面談（オフィスアワー）
+  Map<String, Doc> get _oh0 {
+    final a = enrolledOf(courseById('C102')!).where((s) => !testStudents.any((t) => t.id == s.id)).toList();
+    final b = enrolledOf(courseById('C103')!).where((s) => !testStudents.any((t) => t.id == s.id)).toList();
+    return {
+      if (a.isNotEmpty) 'OH1': {'sid': a.first.id, 'tid': 'kyoin@sakura.example', 'cid': 'C102', 'at': baseTime + dayMs + 3 * hourMs + 10 * minMs, 'text': 'レポートのテーマの決め方について相談したいです。', 'status': 'req', 'createdAt': baseTime - 5 * hourMs},
+      if (b.isNotEmpty) 'OH2': {'sid': b.first.id, 'tid': 'kyoin@sakura.example', 'cid': 'C103', 'at': baseTime + dayMs + 3 * hourMs + 30 * minMs, 'text': '前回欠席した回の資料をいただきたいです。', 'status': 'ok', 'createdAt': baseTime - 28 * hourMs},
+    };
+  }
+
+  List<MapEntry<String, Doc>> ohList() {
+    final m = {..._oh0, ...d['oh']!};
+    return m.entries.toList()..sort((x, y) => asInt(x.value['at']).compareTo(asInt(y.value['at'])));
+  }
+
+  List<int> ohSlots() {
+    final out = <int>[];
+    final t0 = parseDateKey(dateKey(now()));
+    for (var i = 1; out.length < 6 && i < 21; i++) {
+      final d = t0 + i * dayMs;
+      if (jst(d).weekday == 3) {
+        for (final mm in [12 * 60 + 10, 12 * 60 + 30]) {
+          out.add(d + mm * minMs);
+        }
+      }
+    }
+    return out;
+  }
+
+  void ohRequest(String sid, String cid, int at, String text) {
+    final tch = appStaff.firstWhere((x) => x.courses.contains(cid));
+    put('oh', uid('OH'), {'sid': sid, 'tid': tch.id, 'cid': cid, 'at': at, 'text': text, 'status': 'req', 'createdAt': now()});
+    final id = uid('N');
+    put('notices', id, {'id': id, 'type': 'notice', 'staff': true, 'title': '面談の申し込みがあります（${stu(sid)?.name ?? sid}さん）', 'body': '${fmtDt(at)}／$text', 'important': false, 'recipients': [tch.id], 'createdAt': now(), 'by': '学生アプリ'});
+  }
+
+  void ohDecide(AppStaff m, String id, bool ok) {
+    final o = ohList().firstWhere((e) => e.key == id).value;
+    put('oh', id, {...o, 'status': ok ? 'ok' : 'ng'});
+    final nid = uid('N');
+    put('notices', nid, {
+      'id': nid, 'type': 'notice', 'personal': true,
+      'title': ok ? '面談が確定しました（${m.name} ${m.title}）' : '面談の日時を調整させてください（${m.name} ${m.title}）',
+      'body': ok ? '${fmtDt(asInt(o['at']))}から20分、${m.room}でお待ちしています。' : '申し込みいただいた${fmtDt(asInt(o['at']))}は都合がつきません。別の日時で申し込んでください。',
+      'important': false, 'recipients': [o['sid']], 'createdAt': now(), 'by': m.name,
+    });
+  }
+
+  String simulateOhRequest() {
+    final id = uid('OH');
+    final g = enrolledOf(courseById('C102')!).where((s) => !testStudents.any((t) => t.id == s.id)).toList();
+    final s = g[fnv(id) % g.length];
+    put('oh', id, {'sid': s.id, 'tid': 'kyoin@sakura.example', 'cid': 'C102', 'at': ohSlots()[fnv(id) % 4], 'text': '期末レポートの評価方法について質問があります。', 'status': 'req', 'createdAt': now()});
+    return s.name;
+  }
+
+  // 教員：休講・教室変更・履修者への連絡・リマインド・学生課への共有
+  int teacherChange(AppStaff m, Course c, String type, String dk, String? room, String note) {
+    final day = '${int.parse(dk.substring(5, 7))}月${int.parse(dk.substring(8, 10))}日', per = '${c.period}限';
+    final title = type == 'cancel' ? '【休講】${c.name}（$day$per）' : '【教室変更】${c.name}（$day$per）';
+    final body = (type == 'cancel' ? '$day$perの「${c.name}」は休講とします。' : '$day$perの「${c.name}」の教室を、${c.room}から$roomに変更します。') + (note.isNotEmpty ? '$note。' : (type == 'cancel' ? '補講日は決まり次第お知らせします。' : 'お間違えのないようご注意ください。'));
+    final r = enrolledOf(c).map((s) => s.id).toList();
+    final id = uid('N');
+    put('notices', id, {'id': id, 'type': type, 'title': title, 'body': body, 'important': true, 'target': {'course': c.id}, 'courseId': c.id, 'date': dk, 'room': room, 'recipients': r, 'createdAt': now(), 'pushedAt': now() + 1500, 'by': m.name, 'byEmail': m.id});
+    audit(m.name, type == 'cancel' ? '休講の連絡（アプリ）' : '教室変更の連絡（アプリ）', title, '', '${r.length}人');
+    return r.length;
+  }
+
+  int teacherMessage(AppStaff m, Course c, String title, String body, bool important) {
+    final r = enrolledOf(c).map((s) => s.id).toList();
+    final id = uid('N');
+    put('notices', id, {'id': id, 'type': 'notice', 'title': title, 'body': body, 'important': important, 'target': {'course': c.id}, 'courseId': c.id, 'recipients': r, 'createdAt': now(), 'pushedAt': now() + 1500, 'by': m.name, 'byEmail': m.id});
+    audit(m.name, '履修者への連絡（アプリ）', title, '', '${r.length}人');
+    return r.length;
+  }
+
+  int teacherRemind(AppStaff m, Doc a) {
+    final un = targets(asDoc(a['target'])).where((s) => !submitted(a, s.id)).map((s) => s.id).toList();
+    final id = uid('N');
+    put('notices', id, {'id': id, 'type': 'notice', 'personal': true, 'title': '【提出のお願い】${a['title']}', 'body': '締切は${fmtDt(asInt(a['due']))}です。まだ提出が確認できていません。${a['src'] ?? 'LMS'}から提出してください。（担当：${m.name}）', 'important': false, 'courseId': a['courseId'], 'recipients': un, 'createdAt': now(), 'by': m.name, 'byEmail': m.id});
+    audit(m.name, '課題のリマインド', '${a['title']}', '', '${un.length}人');
+    return un.length;
+  }
+
+  bool sharedBy(String sid, String from) => d['snote']!.values.any((n) => n['sid'] == sid && n['from'] == from);
+  void shareToAffairs(AppStaff m, Student s, Course c) {
+    final r = attStat(s, c);
+    put('snote', uid('SN'), {'sid': s.id, 'kind': 'share', 'from': m.id, 'byName': '${m.name} ${m.title}', 'text': '「${c.name}」の出席が ${r.a}/${r.n}回（${(r.a * 100 / r.n).round()}%）です。様子を見ていただけますか。', 'at': now()});
+  }
+
+  // 学生課：相談・窓口予約・見守り・記録
+  List<MapEntry<String, Doc>> consFor(String dept, {bool waiting = false}) => inbox(Staff('', '', '', dept, true), openOnly: waiting);
+  List<(int, Doc)> todayResv(String dept) {
+    final dk = dateKey(now());
+    final l = <(int, Doc)>[];
+    for (final e in d['resv']!.entries) {
+      if (!e.key.startsWith('${dept}_')) continue;
+      final t = int.tryParse(e.key.split('_').last) ?? 0;
+      if (dateKey(t) == dk) l.add((t, e.value));
+    }
+    l.sort((a, b) => a.$1.compareTo(b.$1));
+    return l;
+  }
+
+  int _wlKey = -1;
+  List<({Student s, int score, List<String> reasons})> _wl = [];
+  List<({Student s, int score, List<String> reasons})> watchList() {
+    final k = now() ~/ (5 * minMs) + d['consults']!.length * 7 + d['mood']!.length * 13;
+    if (k != _wlKey) {
+      _wlKey = k;
+      _wl = roster.where((s) => alive(s.id)).map((s) {
+        final r = riskOf(s);
+        return (s: s, score: r.score, reasons: r.reasons);
+      }).where((x) => x.score >= 20).toList()
+        ..sort((a, b) => b.score - a.score);
+    }
+    return _wl;
+  }
+
+  List<MapEntry<String, Doc>> notesFor(String sid) => d['snote']!.entries.where((e) => e.value['sid'] == sid).toList()..sort((a, b) => asInt(b.value['at']).compareTo(asInt(a.value['at'])));
+  List<MapEntry<String, Doc>> unseenShares() => d['snote']!.entries.where((e) => e.value['kind'] == 'share' && e.value['seen'] != true).toList();
+  void markSharesSeen(String sid) {
+    for (final e in notesFor(sid)) {
+      if (e.value['kind'] == 'share' && e.value['seen'] != true) put('snote', e.key, {...e.value, 'seen': true});
+    }
+  }
+
+  void addNote(AppStaff m, String sid, String text) => put('snote', uid('SN'), {'sid': sid, 'kind': 'note', 'from': m.id, 'byName': m.name, 'text': text, 'at': now()});
+
+  // 職員：出退勤
+  Doc kintai(String id) => asDoc(d['kintai']!['${id}__${dateKey(now())}']);
+  void clock(String id, String k) => put('kintai', '${id}__${dateKey(now())}', {...kintai(id), k: now()});
+
+  // 教職員：施設予約
+  String roomKey(String room, int day, int h) => '${room}_${dateKey(day)}_$h';
+  bool roomBusy(String k) => d['frsv']![k] == null && fnv(k) % 4 == 0;
+  Doc? roomBooking(String k) => d['frsv']![k];
+  void bookRoom(String k, String by, String purpose) => put('frsv', k, {'by': by, 'purpose': purpose, 'at': now()});
+  void cancelRoom(String k) => del('frsv', k);
+  List<int> roomDays() {
+    final out = <int>[];
+    final t0 = parseDateKey(dateKey(now()));
+    for (var i = 0; out.length < 5 && i < 10; i++) {
+      final d = t0 + i * dayMs;
+      if (jst(d).weekday <= 5) out.add(d);
+    }
+    return out;
+  }
+
+  // 教職員共通：安否確認
+  Doc? get safetyNow {
+    final s = d['meta']!['safety'];
+    return s == null || s['closed'] == true ? null : s;
+  }
+
+  Doc? get safetyLast => d['meta']!['safety'];
+  void startSafety(String title) {
+    final id = uid('SF');
+    put('meta', 'safety', {'id': id, 'at': now(), 'title': title});
+    put('notices', 'SF_$id', {'id': 'SF_$id', 'type': 'safety', 'title': '【安否確認】$title', 'body': 'アプリのホーム画面から、あなたの状況と出勤できるかを回答してください。', 'important': false, 'recipients': [for (final a in appStaff) a.id], 'createdAt': now(), 'by': '総務課（防災）'});
+  }
+
+  void endSafety() {
+    final s = d['meta']!['safety'];
+    if (s != null) put('meta', 'safety', {...s, 'closed': true});
+  }
+
+  Doc? safetyAnswer(String id) {
+    final s = safetyLast;
+    return s == null ? null : d['safety']!['${s['id']}__$id'];
+  }
+
+  List<Doc> safetyAnswers() {
+    final s = safetyLast;
+    if (s == null) return [];
+    return d['safety']!.entries.where((e) => e.key.startsWith('${s['id']}__')).map((e) => e.value).toList();
+  }
+
+  void answerSafety(AppStaff m, String state, String go) {
+    final s = safetyNow;
+    if (s == null) return;
+    put('safety', '${s['id']}__${m.id}', {'st': state, 'go': go, 'at': now(), 'name': m.name});
+  }
+
+  // 業務AI（規程に根拠がなければ推測で答えない）
+  ({String text, String? ref}) staffAnswer(String q, String name) {
+    final n = q.replaceAll(RegExp(r'[？?。、！!\s]'), '');
+    if (RegExp('ありがと|助か').hasMatch(n)) return (text: 'どういたしまして。ほかにも手続きで分からないことがあれば聞いてください。', ref: null);
+    if (RegExp('^(こんにち|おは|こんば)').hasMatch(n)) return (text: 'こんにちは、$nameさん。休暇・出張・購入・在宅勤務などの手続きをご案内します。', ref: null);
+    List<String>? best;
+    var bs = 0;
+    for (final k in staffKb) {
+      var sc = 0;
+      for (final w in k[3].split(' ')) {
+        if (n.contains(w)) sc += w.length;
+      }
+      if (sc > bs) {
+        bs = sc;
+        best = k;
+      }
+    }
+    if (best == null) return (text: '学内の規程に根拠が見つからないため、推測ではお答えしません。総務課（内線2100）にお問い合わせください。', ref: null);
+    return (text: best[1], ref: best[2]);
   }
 
   void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});

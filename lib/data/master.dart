@@ -25,7 +25,7 @@ class Course {
 const List<Course> courses = [
   Course('C101', 'ミクロ経済学', 0, 1, 'A-201', '中村 教授', ['経済学部'], [1, 2], 'Moodle'),
   Course('C102', '統計学入門', 0, 3, 'B-105', '山本 准教授', faculties, [1, 2], 'Google Classroom'),
-  Course('C103', '民法総論', 1, 2, 'A-301', '高橋 教授', ['法学部'], [1, 2], 'Moodle'),
+  Course('C103', '民法総論', 1, 2, 'A-301', '山本 准教授', ['法学部'], [1, 2], 'Moodle'),
   Course('C104', 'データサイエンス演習', 2, 2, '情報棟301', '伊藤 講師', ['経済学部', '情報学部'], [2, 3], 'Google Classroom'),
   Course('C105', '英語コミュニケーションII', 3, 1, 'C-12', 'Smith 講師', faculties, [2], 'Moodle'),
   Course('C106', 'プログラミング基礎', 4, 2, '情報棟201', '渡辺 准教授', ['情報学部'], [1, 2], 'Google Classroom'),
@@ -131,6 +131,9 @@ Map<String, dynamic> _kb(String id, int ver, String cat, String dept, String rul
 List<Map<String, dynamic>> notices0() => [
       {'id': 'N0', 'type': 'notice', 'att': '健康診断の日程表.pdf', 'title': '定期健康診断の受診について', 'body': '4月12日〜16日に体育館で定期健康診断を実施します。全学生が対象です。日程は学部ごとに異なります。', 'important': true, 'target': <String, dynamic>{}, 'createdAt': baseTime - 26 * hourMs, 'by': '教務課'},
       {'id': 'N1', 'type': 'notice', 'title': '図書館の開館時間変更', 'body': '4月から平日の開館時間を21時までに延長します。', 'important': false, 'target': <String, dynamic>{}, 'createdAt': baseTime - 50 * hourMs, 'by': '教務課'},
+      {'id': 'SN1', 'type': 'notice', 'staff': true, 'title': '4月度 教授会の開催について', 'body': '4月15日（木）14:40から大会議室で教授会を開催します。議題：2027年度 授業運営について、学生支援体制について。資料は前日までに配布します。', 'important': false, 'recipients': ['kyoin@sakura.example'], 'createdAt': baseTime - 20 * hourMs, 'by': '学部事務室'},
+      {'id': 'SN2', 'type': 'notice', 'staff': true, 'title': '全教職員向け FD・SD研修のご案内', 'body': '4月20日（火）16:20から「学生対応と個人情報の取り扱い」をテーマに研修を行います。オンライン参加も可能です。', 'important': false, 'recipients': [for (final a in appStaff) a.id], 'createdAt': baseTime - 30 * hourMs, 'by': '人事課'},
+      {'id': 'SN3', 'type': 'notice', 'staff': true, 'title': '学生課 窓口の受付時間変更（4月）', 'body': '履修登録期間中（4/6〜4/16）は、学生課の窓口を8:45から開けます。昼休みも交代で対応します。', 'important': false, 'recipients': ['gakusei@sakura.example', 'soumu@sakura.example'], 'createdAt': baseTime - 8 * hourMs, 'by': '学生課'},
       {'id': 'A0', 'type': 'assign', 'courseId': 'C102', 'title': '統計学入門 レポート1', 'body': '記述統計に関するレポートを提出してください。', 'src': 'Google Classroom', 'due': baseTime + 30 * hourMs, 'lmsAt': baseTime - 48 * hourMs, 'importedAt': baseTime - 48 * hourMs + 6 * minMs, 'target': {'course': 'C102'}, 'createdAt': baseTime - 48 * hourMs + 6 * minMs, 'by': 'LMS連携'},
     ];
 
@@ -144,8 +147,8 @@ class Staff {
 
 const List<Staff> staff0 = [
   Staff('kyomu@sakura.example', '教務 太郎', '教務職員', '教務課', true),
-  Staff('gakusei@sakura.example', '学生 花子', '学生課職員', '学生課', true),
-  Staff('kyoin@sakura.example', '山本 准教授', '教員', '経済学部', false, ['C102']),
+  Staff('gakusei@sakura.example', '佐々木 花子', '学生課職員', '学生課', true),
+  Staff('kyoin@sakura.example', '山本 准教授', '教員', '経済学部', false, ['C102', 'C103']),
   Staff('admin@sakura.example', '情報 管理者', 'システム管理者', '情報センター', true),
 ];
 const String staffPassword = 'Mock#2027';
@@ -175,6 +178,7 @@ const Map<String, String> typeLabel = {
   'survey': 'アンケート',
   'coupon': 'クーポン',
   'notice': 'お知らせ',
+  'safety': '安否確認',
   'cancel': '休講',
   'room': '教室変更',
   'assign': '課題',
@@ -287,3 +291,54 @@ const List<List<String>> userVoices = [
   ['シャトルバスの時刻や空いている席を知りたい（各大学アプリ）', 'キャンパス画面でバス・図書館・学食・PC室の混雑と学内マップ'],
   ['ホーム画面で時間割を見たい（Penmark・じかんわり表）', '次の授業・未読・今日の時間割のウィジェット'],
 ];
+
+// ---------- 教職員向けアプリ（ログインした人の役割で機能が変わる） ----------
+class AppStaff {
+  final String id, name, title, role, dept, no, room;
+  final List<String> courses;
+  const AppStaff(this.id, this.name, this.title, this.role, this.dept, this.no, {this.courses = const [], this.room = ''});
+}
+
+const List<AppStaff> appStaff = [
+  AppStaff('kyoin@sakura.example', '山本 誠', '准教授', '教員', '経済学部', 'F20114', courses: ['C102', 'C103'], room: '研究室 A-512'),
+  AppStaff('gakusei@sakura.example', '佐々木 花子', '主任', '学生課職員', '学生課', 'E18032'),
+  AppStaff('soumu@sakura.example', '総務 一郎', '係長', '教職員', '総務課', 'E15007'),
+];
+bool isStaffId(String? id) => id != null && id.contains('@');
+AppStaff? appStaffBy(String? id) {
+  for (final a in appStaff) {
+    if (a.id == id) return a;
+  }
+  return null;
+}
+
+const List<String> loginRoles = ['学生', '教員', '学生課職員', '教職員'];
+const Map<String, String> roleFeatures = {
+  '学生': '学生証・時間割・お知らせ・AI相談・図書館・証明書',
+  '教員': '教職員証・担当授業の出席・休講連絡・課題の提出状況・面談の申し込み',
+  '学生課職員': '教職員証・相談の有人対応・学生の見守り・窓口予約・出退勤',
+  '教職員': '教職員証・出退勤・会議室や公用車の予約・業務AI・安否確認',
+};
+const Map<String, List<int>> roleColors = {
+  '教員': [0xFF2C3E70, 0xFF1C2A52, 0xFFB48A3C],
+  '学生課職員': [0xFF6B3F6E, 0xFF4A2A4D, 0xFFD9A3C0],
+  '教職員': [0xFF2F4F5F, 0xFF1D3440, 0xFF9BC1CF],
+};
+const List<List<String>> rooms = [
+  ['R1', '会議室A', '10名・モニター'],
+  ['R2', '会議室B', '6名'],
+  ['R3', '大会議室', '40名・プロジェクター'],
+  ['CAR', '公用車', '5人乗り'],
+];
+const List<int> roomHours = [9, 10, 11, 12, 13, 14, 15, 16, 17];
+// 業務AI（教職員向けの規程・手続き）
+const List<List<String>> staffKb = [
+  ['年次有給休暇の申請', '年次有給休暇は、取得日の3日前までに勤怠システムで申請し、所属長の承認を受けます。半日単位でも取得できます。', '就業規則 第32条', '年休 有給 休暇 休み 半休 半日'],
+  ['出張旅費の精算', '出張から戻った日から2週間以内に、領収書を添えて旅費精算を申請します。宿泊費は1泊12,000円が上限です。', '旅費規程 第8条', '出張 旅費 精算 交通費 宿泊 領収書'],
+  ['備品・消耗品の購入', '5万円未満は部署の予算で購入できます。5万円以上は購買システムで見積書を添えて申請します。', '経理規程 第21条', '備品 購入 買い 消耗品 見積 物品 パソコン'],
+  ['公用車の利用', '公用車はアプリの「施設予約」から予約できます。利用後は運行日誌を総務課に提出してください。', '車両管理要領 第5条', '公用車 車 運転 社用車'],
+  ['給与明細の確認', '給与明細は毎月21日に教職員ポータルで公開します。紙の明細は発行していません。', '給与規程 第14条', '給与 明細 給料 振込 賞与'],
+  ['在宅勤務', '在宅勤務は週2日まで、前日までに所属長の承認を得て実施できます。', '在宅勤務規程 第4条', '在宅 テレワーク リモート 自宅'],
+  ['災害時の安否確認', '災害時は大学アプリの安否確認に3時間以内に回答してください。出勤できるかどうかもあわせて回答します。', '防災規程 第11条', '安否 災害 地震 台風 避難'],
+];
+const List<String> staffKbSuggest = ['有給休暇はいつまでに申請？', '出張の精算の期限は？', '5万円以上の備品を買いたい', '在宅勤務できる日数は？'];
