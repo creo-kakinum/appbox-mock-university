@@ -28,6 +28,7 @@ CASES = [
     ('09_teacher', '?view=student&user=kyoin@sakura.example', PHONE),
     ('10_affairs', '?view=student&user=gakusei@sakura.example', PHONE),
     ('11_staff', '?view=student&user=soumu@sakura.example', PHONE),
+    ('12_opencampus', '?view=student&user=guest', PHONE),
 ]
 
 
