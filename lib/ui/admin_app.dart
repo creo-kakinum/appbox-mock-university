@@ -36,6 +36,7 @@ class _AdminAppState extends State<AdminApp> {
     'trip': Icons.flight_takeoff_rounded,
     'settle': Icons.receipt_long_rounded,
     'kk': Icons.fact_check_rounded,
+    'oc': Icons.school_rounded,
   };
 
   Staff? get me => st.staffBy(email);
@@ -70,6 +71,7 @@ class _AdminAppState extends State<AdminApp> {
     if (v != null) toast(context, '${st.staffBy(v)?.role}としてログインしました');
   }
   bool can(String k) => me != null && (rolePerms[me!.role] ?? const []).contains(k);
+  void refresh() => setState(() {});
 
   void _id(String id) => WidgetsBinding.instance.addPostFrameCallback((_) => currentScreenId.value = id);
 
@@ -307,6 +309,8 @@ class _AdminAppState extends State<AdminApp> {
         return _settles();
       case 'kk':
         return _kkList();
+      case 'oc':
+        return _ocAdmin();
       default:
         return _dash();
     }
@@ -1205,5 +1209,192 @@ extension _Research on _AdminAppState {
         ),
       ),
     ]);
+  }
+}
+
+// ---------- オープンキャンパス（入試広報課） ----------
+String? _ocDay;
+String _ocQ = '';
+final _ocSearch = TextEditingController();
+
+extension _OpenCampus on _AdminAppState {
+  Widget _ocAdmin() {
+    final dk = _ocDay != null && ocDates.contains(_ocDay) ? _ocDay! : (ocDates.where((d) => ocDay(d) + dayMs > st.now()).firstOrNull ?? ocDates.first);
+    final all = st.ocAll().where((r) => r['dk'] == dk).toList();
+    final ok = all.where((r) => r['status'] == 'ok').toList();
+    final q = _ocQ.toUpperCase();
+    final shown = (q.isEmpty ? (ok.toList()..sort((a, b) => asInt(b['at']).compareTo(asInt(a['at'])))) : ok.where((r) => '${r['id']}'.contains(q) || '${r['name']}'.replaceAll(' ', '').contains(q.replaceAll(' ', '')))).take(30).toList();
+    final waitN = st.col('oc').values.where((r) => r['dk'] == dk && r['status'] != 'cancel').fold(0, (a, r) => a + asList(r['wait']).length);
+    return _pageList('オープンキャンパス', [
+      const Muted('受験生・保護者がアプリから予約した内容です（ログイン不要のゲスト申込）。定員の調整、当日の受付、参加者への一斉連絡ができます。'),
+      const SizedBox(height: 12),
+      Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        for (final d in ocDates)
+          ChoiceChip(
+            label: Text(fmtMd(ocDay(d))),
+            selected: d == dk,
+            onSelected: (_) {
+              _ocDay = d;
+              refresh();
+            },
+          ),
+        Muted('　申込締切 ${fmtDt(ocDue(dk))}'),
+      ]),
+      const SizedBox(height: 12),
+      Wrap(spacing: 12, runSpacing: 12, children: [
+        _kpi('申込', '${ok.length}組', 'キャンセル ${all.length - ok.length}組'),
+        _kpi('来場予定', '${ok.fold(0, (a, r) => a + 1 + asInt(r['comp']))}人', '本人＋同伴者'),
+        _kpi('当日受付済み', '${ok.where((r) => r['checkin'] != null).length}組', ''),
+        _kpi('キャンセル待ち', '$waitN件', '空きが出ると自動で繰り上げ'),
+      ]),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('プログラム別の申込状況', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(columns: const [DataColumn(label: Text('時間')), DataColumn(label: Text('プログラム')), DataColumn(label: Text('会場')), DataColumn(label: Text('定員'), numeric: true), DataColumn(label: Text('申込'), numeric: true), DataColumn(label: Text('残り'), numeric: true), DataColumn(label: Text('受付済み'), numeric: true), DataColumn(label: Text(''))], rows: [
+                for (final p in ocProgs)
+                  DataRow(cells: [
+                    DataCell(Text('${p.from}〜${p.to}')),
+                    DataCell(Text(p.name)),
+                    DataCell(Text(p.place)),
+                    DataCell(Text('${st.ocCap(dk, p.id)}')),
+                    DataCell(Text('${st.ocCount(dk, p.id)}')),
+                    DataCell(st.ocLeft(dk, p.id) <= 0 ? const Tag('満席', color: alert) : Text('${st.ocLeft(dk, p.id)}')),
+                    DataCell(Text('${ok.where((r) => r['checkin'] != null && asList(r['progs']).contains(p.id)).length}')),
+                    DataCell(OutlinedButton(
+                      onPressed: () {
+                        st.ocRaiseCap(me!, dk, p.id);
+                        toast(context, '定員を10席増やしました。キャンセル待ちの方を繰り上げました');
+                      },
+                      child: const Text('定員+10'),
+                    )),
+                  ]),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Wrap(spacing: 12, runSpacing: 12, children: [
+        SizedBox(
+          width: 420,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('当日の受付', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                const Muted('正門で受付票のQRを読み取るか、予約番号を入力します。'),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  FilledButton.icon(onPressed: () => toast(context, st.ocScan(dk)), icon: const Icon(Icons.qr_code_scanner), label: const Text('QRを読み取る（モック）')),
+                  OutlinedButton(onPressed: _ocInDialog, child: const Text('予約番号で受付')),
+                ]),
+              ]),
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 420,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('参加者への一斉連絡', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                Muted('${fmtMd(ocDay(dk))}に予約している${ok.length}組に、アプリのお知らせで届きます。'),
+                const SizedBox(height: 10),
+                FilledButton(onPressed: () => _ocMsgDialog(dk), child: const Text('連絡を作成して送信')),
+              ]),
+            ),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Text('申込者一覧', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  controller: _ocSearch,
+                  decoration: const InputDecoration(hintText: '予約番号・氏名で検索', isDense: true),
+                  onSubmitted: (v) {
+                    _ocQ = v.trim();
+                    refresh();
+                  },
+                ),
+              ),
+              OutlinedButton(
+                onPressed: () {
+                  _ocQ = _ocSearch.text.trim();
+                  refresh();
+                },
+                child: const Text('検索'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: st.ocCsv(me!, dk)));
+                  if (mounted) toast(context, '申込者一覧（${all.length}件）をCSV形式でコピーしました。表計算ソフトに貼り付けられます');
+                },
+                icon: const Icon(Icons.copy, size: 18),
+                label: const Text('CSVをコピー'),
+              ),
+            ]),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(dataRowMaxHeight: 96, columns: const [DataColumn(label: Text('予約番号')), DataColumn(label: Text('氏名')), DataColumn(label: Text('高校・学年')), DataColumn(label: Text('同伴'), numeric: true), DataColumn(label: Text('プログラム')), DataColumn(label: Text('受付'))], rows: [
+                for (final r in shown)
+                  DataRow(cells: [
+                    DataCell(Text('${r['id']}${r['seed'] == true ? '' : '（アプリ）'}')),
+                    DataCell(Text('${r['name']}')),
+                    DataCell(Text('${r['school']}\n${r['grade']}')),
+                    DataCell(Text('${r['comp']}')),
+                    DataCell(Text([...asList(r['progs']).map((p) => ocShort('$p')), if (asList(r['wait']).isNotEmpty) 'キャンセル待ち ${asList(r['wait']).length}件'].join('\n'), style: const TextStyle(fontSize: 12))),
+                    DataCell(r['checkin'] != null
+                        ? Tag('受付済み ${fmtHm(asInt(r['checkin']))}')
+                        : OutlinedButton(onPressed: () => toast(context, st.ocCheckin('${r['id']}')), child: const Text('受付'))),
+                  ]),
+              ]),
+            ),
+            Muted(q.isNotEmpty ? '検索結果 ${shown.length}件' : '新しい順に30件を表示（全${ok.length}組）'),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  Future<void> _ocInDialog() async {
+    final c = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('予約番号で受付'),
+        content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(labelText: '予約番号', hintText: '例：OC27-1101')),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('受付'))],
+      ),
+    );
+    if (ok == true && mounted) toast(context, st.ocCheckin(c.text.trim().toUpperCase()));
+  }
+
+  Future<void> _ocMsgDialog(String dk) async {
+    final t = TextEditingController(text: '【${fmtMd(ocDay(dk))}】当日の持ち物と集合場所'), b = TextEditingController(text: '受付は9:30から正門で行います。受付票（QR）と筆記用具をお持ちください。学食体験に参加する方は500円をご用意ください。');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('参加者への一斉連絡'),
+        content: SizedBox(width: 460, child: Column(mainAxisSize: MainAxisSize.min, children: [TextField(controller: t, decoration: const InputDecoration(labelText: '件名')), const SizedBox(height: 10), TextField(controller: b, maxLines: 4, decoration: const InputDecoration(labelText: '本文'))])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('送信'))],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (t.text.trim().isEmpty || b.text.trim().isEmpty) return toast(context, '件名と本文を入力してください');
+    final n = st.ocMessage(me!, dk, t.text.trim(), b.text.trim());
+    toast(context, '${fmtMd(ocDay(dk))}の参加者 $n組に送信しました');
   }
 }

@@ -10,6 +10,7 @@ import '../ai/ai_engine.dart';
 import '../data/store.dart';
 import '../env.dart';
 import 'common.dart';
+import 'opencampus.dart';
 import 'staff_app.dart';
 
 Set<String>? _seen;
@@ -30,6 +31,7 @@ class _Sub {
 class _StudentAppState extends State<StudentApp> {
   String? sid;
   bool idp = false;
+  bool oc = false; // オープンキャンパスの予約（ゲスト）
   int tab = 0;
   _Sub? sub;
   String? chatId;
@@ -66,6 +68,19 @@ class _StudentAppState extends State<StudentApp> {
   /// 上の帯でユーザーが選ばれたら、ログイン手順なしでその学生に切り替える
   Future<void> _onMockUser() async {
     final v = mockStudent.value;
+    if (v == 'guest') {
+      if (sid != null) {
+        await _logout();
+        mockStudent.value = 'guest';
+        return;
+      }
+      setState(() {
+        oc = true;
+        idp = false;
+      });
+      return;
+    }
+    if (oc) setState(() => oc = false);
     if (v == sid) return;
     if (v == null) {
       await _logout();
@@ -202,7 +217,13 @@ class _StudentAppState extends State<StudentApp> {
 
   Widget _screen(BuildContext context) {
     if (!st.ready) return const Center(child: CircularProgressIndicator());
-    if (sid == null) return idp ? _idp() : _login();
+    if (sid == null) {
+      if (oc) {
+        _setId('OC-GUEST');
+        return OcGuestApp(onClose: () => mockStudent.value = null);
+      }
+      return idp ? _idp() : _login();
+    }
     if (isStaffId(sid)) {
       _setId('STF-${appStaffBy(sid)?.role ?? ''}');
       return StaffApp(key: ValueKey(sid), id: sid!, onLogout: _logout);
@@ -327,6 +348,10 @@ class _StudentAppState extends State<StudentApp> {
                     ),
                     const SizedBox(height: 12),
                     const Muted('大学のシングルサインオン（SSO）で安全にログインします'),
+                    const Divider(height: 32),
+                    SizedBox(width: double.infinity, child: OutlinedButton(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)), onPressed: () => mockStudent.value = 'guest', child: const Text('オープンキャンパスに申し込む'))),
+                    const SizedBox(height: 8),
+                    const Muted('受験生・保護者の方はログインせずに予約できます。'),
                   ]),
                 ),
               ),

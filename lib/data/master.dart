@@ -152,6 +152,7 @@ const List<Staff> staff0 = [
   Staff('admin@sakura.example', '情報 管理者', 'システム管理者', '情報センター', true),
   Staff('dean@sakura.example', '経済 学部長', '学部長', '経済学部', true),
   Staff('keiri@sakura.example', '経理 次郎', '経理担当', '経理課', true),
+  Staff('koho@sakura.example', '広報 さくら', '入試広報', '入試広報課', true),
 ];
 const String staffPassword = 'Mock#2027';
 
@@ -170,9 +171,11 @@ const List<List<String>> adminScreens = [
   ['trip', '学会出張の承認'],
   ['settle', '旅費精算・研究費'],
   ['kk', '公欠の申請状況'],
+  ['oc', 'オープンキャンパス'],
 ];
 
 const Map<String, List<String>> rolePerms = {
+  '入試広報': ['oc'],
   '学部長': ['trip', 'kk'],
   '経理担当': ['settle'],
   '教務職員': ['dash', 'send', 'reads', 'survey', 'inbox', 'risk', 'csv', 'audit', 'kk'],
@@ -382,3 +385,27 @@ String yen(num n) {
   }
   return '¥$b';
 }
+
+// ---------- オープンキャンパス（受験生・保護者がゲストで予約） ----------
+class OcProg {
+  final String id, name, from, to, place, slot;
+  final int cap;
+  const OcProg(this.id, this.name, this.from, this.to, this.place, this.cap, this.slot);
+}
+
+const List<String> ocDates = ['2027-06-12', '2027-07-17', '2027-08-07', '2027-08-08'];
+const List<OcProg> ocProgs = [
+  OcProg('P1', '全体説明会（大学紹介・入試概要）', '10:00', '10:45', '大講堂', 300, 'a'),
+  OcProg('P2', '模擬授業：経済学「値段はどう決まる？」', '11:00', '11:50', 'A棟 201教室', 90, 'b'),
+  OcProg('P3', '模擬授業：法学「身近な契約のルール」', '11:00', '11:50', 'A棟 301教室', 90, 'b'),
+  OcProg('P6', '学食体験ランチ（500円）', '12:00', '12:50', '第1学食', 60, 'c'),
+  OcProg('P4', '模擬授業：情報学「AIと画像認識」', '13:00', '13:50', '情報棟 PC室', 90, 'd'),
+  OcProg('P5', 'キャンパスツアー（在学生が案内）', '13:00', '13:40', '正門に集合', 120, 'd'),
+  OcProg('P7', '個別相談（入試・奨学金・学生生活）', '14:00', '16:00', 'B棟 ラウンジ', 40, 'e'),
+];
+OcProg ocProg(String id) => ocProgs.firstWhere((p) => p.id == id);
+String ocShort(String id) => ocProg(id).name.replaceAll(RegExp(r'（.*$'), '');
+const List<String> ocSchools = ['都立さくら高等学校（架空）', '県立みなと高等学校（架空）', '私立ひかり学園高等学校（架空）', '市立あおば高等学校（架空）', '県立かえで高等学校（架空）', '私立つばさ高等学校（架空）'];
+const List<String> ocGrades = ['高校1年', '高校2年', '高校3年', '既卒', '保護者のみ'];
+int ocDay(String dk) => jstAt('${dk}T00:00:00');
+int ocDue(String dk) => ocDay(dk) - 3 * dayMs + 17 * hourMs;

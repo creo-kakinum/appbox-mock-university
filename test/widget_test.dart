@@ -133,4 +133,20 @@ void main() {
     expect(s.attended('C102', '2027-04-26', 'S26J1003'), isTrue);
     expect(yen(1234567), '¥1,234,567');
   });
+
+  test('オープンキャンパス：予約・キャンセル待ち・繰り上げ・受付', () {
+    const dk = '2027-08-07';
+    expect(s.ocLeft(dk, 'P6'), lessThanOrEqualTo(0));
+    final id = s.ocBook(dk, {'name': '桜井 未来', 'email': 'm@example.com', 'comp': 1}, ['P1', 'P2'], ['P6']);
+    expect(s.myOc?['id'], id);
+    expect(s.ocWaitNo(s.myOc!, 'P6'), 1);
+    expect(s.simulateOcCancel(), isNotNull);
+    expect(asList(s.myOc!['progs']).contains('P6'), isTrue);
+    expect(s.ocNotes(s.myOc!).isNotEmpty, isTrue);
+    expect(s.ocCheckin(id), contains('受付しました'));
+    expect(s.ocCheckin(id), contains('すでに受付済み'));
+    expect(s.ocFind(id, 'M@EXAMPLE.COM'), isTrue);
+    s.ocCancel(id);
+    expect(s.myOc, isNull);
+  });
 }

@@ -66,7 +66,7 @@ class AppStore extends ChangeNotifier {
   AppStore(this.backend);
   final Backend backend;
   final AiEngine ai = AiEngine();
-  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt', 'pev', 'memo', 'oh', 'snote', 'kintai', 'frsv', 'safety', 'conf', 'trip', 'kk'];
+  static const cols = ['notices', 'reads', 'consults', 'kb', 'fb', 'audit', 'acct', 'subs', 'meta', 'staff', 'lock', 'mail', 'resv', 'att', 'lib', 'cert', 'cpn', 'cpdef', 'svy', 'ans', 'riskc', 'mood', 'gnote', 'evt', 'pev', 'memo', 'oh', 'snote', 'kintai', 'frsv', 'safety', 'conf', 'trip', 'kk', 'oc', 'ocx', 'occap', 'ocmsg'];
   final Map<String, Map<String, Doc>> d = {for (final c in cols) c: <String, Doc>{}};
   final List<Student> roster0 = buildRoster0();
   final int loadAt = DateTime.now().millisecondsSinceEpoch;
@@ -1429,6 +1429,151 @@ class AppStore extends ChangeNotifier {
   List<MapEntry<String, Doc>> tripsAll() {
     int rank(Doc x) => x['status'] == 'req' || x['status'] == 'settle' ? 0 : 1;
     return d['trip']!.entries.toList()..sort((a, b) => rank(a.value) != rank(b.value) ? rank(a.value) - rank(b.value) : asInt(b.value['at']).compareTo(asInt(a.value['at'])));
+  }
+
+  // ================= オープンキャンパス =================
+  List<Doc>? _ocSeed;
+  List<Doc> get ocSeed {
+    if (_ocSeed != null) return _ocSeed!;
+    const sur = ['佐藤', '鈴木', '高橋', '田中', '渡辺', '伊藤', '山本', '中村', '小林', '吉田', '山田', '松本', '林', '清水', '森', '池田', '橋本', '石川'];
+    const giv = ['葵', '湊', '陽菜', '蒼', '結菜', '樹', '凛', '朝陽', '芽依', '律', '紬', '颯', '澪', '晴', '杏', '奏', '心春', '新'];
+    final out = <Doc>[];
+    for (var di = 0; di < ocDates.length; di++) {
+      final dk = ocDates[di];
+      final n = 90 + fnv(dk) % 50;
+      for (var i = 0; i < n; i++) {
+        final h = fnv('$dk#$i');
+        final pr = <String>[if (h % 10 < 8) 'P1', h % 2 == 1 ? 'P2' : 'P3', if (h % 3 == 0) 'P6', (h >> 3) % 2 == 1 ? 'P4' : 'P5', if (h % 5 == 0) 'P7'];
+        out.add({'id': 'OC27-${di + 1}${(101 + i).toString().padLeft(3, '0')}', 'dk': dk, 'name': '${sur[(h >> 2) % sur.length]} ${giv[(h >> 5) % giv.length]}', 'school': ocSchools[(h >> 4) % ocSchools.length], 'grade': ocGrades[(h >> 6) % 4], 'comp': (h >> 7) % 3, 'progs': pr, 'status': 'ok', 'at': baseTime - ((h >> 8) % 30) * dayMs, 'seed': true});
+      }
+    }
+    return _ocSeed = out;
+  }
+
+  List<Doc> ocAll() => [for (final r in ocSeed) d['ocx']![r['id']] == null ? r : {...r, ...d['ocx']![r['id']]!}, ...d['oc']!.values];
+  int ocCount(String dk, String pid) => ocAll().where((r) => r['dk'] == dk && r['status'] == 'ok' && asList(r['progs']).contains(pid)).length;
+  int ocCap(String dk, String pid) {
+    final o = d['occap']!['${dk}_$pid'];
+    if (o != null) return asInt(o['cap']);
+    if (dk == '2027-08-07' && pid == 'P6') return ocSeed.where((r) => r['dk'] == dk && asList(r['progs']).contains('P6')).length;
+    return ocProg(pid).cap;
+  }
+
+  int ocLeft(String dk, String pid) => ocCap(dk, pid) - ocCount(dk, pid);
+  String? get ocGuestId => d['meta']!['ocGuest']?['id'] as String?;
+  Doc? get myOc {
+    final r = d['oc']![ocGuestId];
+    return r == null || r['status'] == 'cancel' ? null : r;
+  }
+
+  List<Doc> ocNotes(Doc r) {
+    final out = <Doc>[...asList(r['notes']).map(asDoc)];
+    for (final m in d['ocmsg']!.values) {
+      if (m['dk'] == r['dk'] && asInt(m['at']) >= asInt(r['at'])) out.add(m);
+    }
+    final rem = ocDay('${r['dk']}') - 12 * hourMs;
+    if (now() >= rem && now() < ocDay('${r['dk']}') + dayMs) {
+      out.add({'title': '明日はオープンキャンパスです', 'body': '${fmtMd(ocDay('${r['dk']}'))} 9:30から正門で受付します。予約番号 ${r['id']} の受付票（QR）を表示してお越しください。雨天でも開催します。', 'at': rem, 'by': '入試広報課'});
+    }
+    return out..sort((a, b) => asInt(b['at']).compareTo(asInt(a['at'])));
+  }
+
+  int ocWaitNo(Doc r, String pid) {
+    final q = d['oc']!.values.where((x) => x['dk'] == r['dk'] && x['status'] != 'cancel' && asList(x['wait']).contains(pid)).toList()..sort((a, b) => asInt(a['at']).compareTo(asInt(b['at'])));
+    return q.indexWhere((x) => x['id'] == r['id']) + 1;
+  }
+
+  void ocPromote(String dk) {
+    for (final p in ocProgs) {
+      var left = ocLeft(dk, p.id);
+      if (left <= 0) continue;
+      final q = d['oc']!.values.where((x) => x['dk'] == dk && x['status'] != 'cancel' && asList(x['wait']).contains(p.id)).toList()..sort((a, b) => asInt(a['at']).compareTo(asInt(b['at'])));
+      for (final x in q) {
+        if (left <= 0) break;
+        left--;
+        put('oc', '${x['id']}', {
+          ...x,
+          'progs': [...asList(x['progs']), p.id],
+          'wait': asList(x['wait']).where((w) => w != p.id).toList(),
+          'notes': [...asList(x['notes']), {'title': 'キャンセル待ちから予約に切り替わりました', 'body': '「${p.name}」（${p.from}〜）に空きが出たため、予約が確定しました。', 'at': now(), 'by': '入試広報課'}],
+        });
+      }
+    }
+  }
+
+  String ocBook(String dk, Doc info, List<String> progs, List<String> wait) {
+    final id = 'OC27-${ocDates.indexOf(dk) + 1}${(500 + d['oc']!.length + fnv('${info['name']}${now()}') % 400).toString().padLeft(3, '0')}';
+    put('oc', id, {...info, 'id': id, 'dk': dk, 'progs': progs, 'wait': wait, 'status': 'ok', 'at': now(), 'notes': []});
+    put('meta', 'ocGuest', {'id': id});
+    return id;
+  }
+
+  void ocUpdate(String id, List<String> progs, List<String> wait) {
+    final r = d['oc']![id]!;
+    put('oc', id, {...r, 'progs': progs, 'wait': wait, 'editedAt': now()});
+    ocPromote('${r['dk']}');
+  }
+
+  void ocCancel(String id) {
+    final r = d['oc']![id]!;
+    put('oc', id, {...r, 'status': 'cancel', 'cancelAt': now()});
+    ocPromote('${r['dk']}');
+  }
+
+  bool ocFind(String id, String email) {
+    final r = d['oc']![id.toUpperCase()];
+    if (r == null || '${r['email']}'.toLowerCase() != email.toLowerCase() || r['status'] == 'cancel') return false;
+    put('meta', 'ocGuest', {'id': id.toUpperCase()});
+    return true;
+  }
+
+  /// 当日受付。結果のメッセージを返す
+  String ocCheckin(String id) {
+    final r = ocAll().where((x) => x['id'] == id).firstOrNull;
+    if (r == null) return '予約番号が見つかりません';
+    if (r['status'] == 'cancel') return 'この予約はキャンセルされています';
+    if (r['checkin'] != null) return '${r['id']} はすでに受付済みです（${fmtHm(asInt(r['checkin']))}）';
+    if (r['seed'] == true) {
+      put('ocx', id, {...?d['ocx']![id], 'checkin': now()});
+    } else {
+      put('oc', id, {...r, 'checkin': now()});
+    }
+    return '${r['id']} ${r['name']}さんを受付しました${asInt(r['comp']) > 0 ? '（同伴 ${r['comp']}名）' : ''}';
+  }
+
+  String ocScan(String dk) {
+    final r = d['oc']!.values.where((r) => r['dk'] == dk && r['status'] == 'ok' && r['checkin'] == null).firstOrNull ?? ocAll().where((r) => r['dk'] == dk && r['status'] == 'ok' && r['checkin'] == null).firstOrNull;
+    return r == null ? '受付していない予約はありません' : ocCheckin('${r['id']}');
+  }
+
+  void ocRaiseCap(Staff m, String dk, String pid) {
+    put('occap', '${dk}_$pid', {'cap': ocCap(dk, pid) + 10});
+    ocPromote(dk);
+    audit(m.name, 'オープンキャンパスの定員変更', ocProg(pid).name, '', '${ocCap(dk, pid)}席');
+  }
+
+  int ocMessage(Staff m, String dk, String title, String body) {
+    put('ocmsg', uid('OM'), {'dk': dk, 'title': title, 'body': body, 'at': now(), 'by': '入試広報課'});
+    final n = ocAll().where((r) => r['dk'] == dk && r['status'] == 'ok').length;
+    audit(m.name, 'オープンキャンパス参加者への一斉連絡', title, '', '$n組');
+    return n;
+  }
+
+  String ocCsv(Staff m, String dk) {
+    final rows = [
+      ['予約番号', '氏名', '高校', '学年', '同伴', 'プログラム', '状態', '受付時刻'],
+      for (final r in ocAll().where((r) => r['dk'] == dk)) ['${r['id']}', '${r['name']}', '${r['school']}', '${r['grade']}', '${r['comp']}', asList(r['progs']).map((p) => ocProg('$p').name).join(' / '), r['status'] == 'cancel' ? 'キャンセル' : '予約', r['checkin'] == null ? '' : fmtHm(asInt(r['checkin']))],
+    ];
+    audit(m.name, '申込者一覧のCSV出力', fmtMd(ocDay(dk)), '', '${rows.length - 1}件');
+    return rows.map((r) => r.map((c) => '"${c.replaceAll('"', '""')}"').join(',')).join('\r\n');
+  }
+
+  String? simulateOcCancel() {
+    final r = ocAll().where((x) => x['seed'] == true && x['dk'] == '2027-08-07' && x['status'] == 'ok' && asList(x['progs']).contains('P6')).firstOrNull;
+    if (r == null) return null;
+    put('ocx', '${r['id']}', {...?d['ocx']![r['id']], 'status': 'cancel'});
+    ocPromote('2027-08-07');
+    return '${r['id']}（${r['name']}さん）';
   }
 
   void addFeedback(Doc f) => put('fb', uid('F'), {...f, 'at': now(), 'real': DateTime.now().millisecondsSinceEpoch});

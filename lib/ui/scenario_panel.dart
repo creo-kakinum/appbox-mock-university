@@ -54,6 +54,28 @@ class _ScenarioPanelState extends State<ScenarioPanel> {
             ]),
             Muted('課題締切24時間前の通知、規程の公開日、アカウント削除バッチ、ロック解除の確認に使います。\nシナリオ：${st.scenarioName}'),
           ]),
+          _box('オープンキャンパス', [
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              FilledButton.tonal(onPressed: () => mockStudent.value = 'guest', child: const Text('受験生（ゲスト）の画面を開く')),
+              OutlinedButton(
+                onPressed: () {
+                  final r = st.simulateOcCancel();
+                  toast(context, r == null ? '対象の予約がありません' : '$rがキャンセルしました。キャンセル待ちを繰り上げました');
+                },
+                child: const Text('8/7の学食体験にキャンセルを1件発生'),
+              ),
+              OutlinedButton(
+                onPressed: () {
+                  final d = ocDates.where((x) => ocDay(x) - 12 * hourMs > st.now()).firstOrNull;
+                  if (d == null) return toast(context, 'これ以降の開催日はありません');
+                  st.advance(ocDay(d) - 12 * hourMs - st.now());
+                  toast(context, '模擬時刻を ${fmtDt(st.now())} に進めました');
+                },
+                child: const Text('次の開催日の前日12時へ進める'),
+              ),
+            ]),
+            Muted('申込 ${st.col('oc').values.where((r) => r['status'] == 'ok').length}組（アプリから）。管理Webは「入試広報」でログインすると操作できます。'),
+          ]),
           _box('教職員アプリ（役割ごとの機能）', [
             const Muted('ログイン画面で「教員」「学生課職員」「教職員」を選ぶか、上の帯の利用者で教職員を選ぶと、それぞれの機能に切り替わります。'),
             const SizedBox(height: 6),
